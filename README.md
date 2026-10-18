@@ -1,12 +1,12 @@
 <div align="center">
 
-<img src="public/icon/128.png" width="88" height="88" alt="Amn Shield">
+<img src="public/icon/128.png" width="88" height="88" alt="AmniShield">
 
-# Amn Shield Browser Extention
+# AmniShield Browser Extension
 
 **Break the doomscroll.**
 
-A browser extension that shows where your time actually goes online. It blocks the sites and feeds that keep pulling you back, and when you hit one it puts a calm breathing screen in the way instead of a hard wall. There is also a [AmnShield app for Android](https://AmniShield.com) if you want the same thing on your phone.
+A browser extension that shows where your time actually goes online. It blocks the sites and feeds that keep pulling you back, and when you hit one it puts a calm breathing screen in the way instead of a hard wall. There is also a [AmniShield app for Android](https://AmniShield.com) if you want the same thing on your phone.
 
 [![Chromium](https://img.shields.io/badge/Chromium-MV3-444?logo=googlechrome&logoColor=white)](#for-chrome-brave-and-other-chromium-browsers)
 [![Firefox](https://img.shields.io/badge/Firefox-MV2-444?logo=firefoxbrowser&logoColor=white)](#for-firefox)
@@ -24,7 +24,7 @@ A browser extension that shows where your time actually goes online. It blocks t
 
 ### Usage Stats
 
-See where your time actually goes. Amn Shield only counts a tab while you are looking at it, so something left open in the background never inflates your numbers. You get today's total at the top, a weekly bar graph you can scroll back through, and a list of sites sorted by time spent. Open any site and it breaks down by path, so `youtube.com` splits into the videos and the `/shorts` that quietly ate your afternoon.
+See where your time actually goes. AmniShield only counts a tab while you are looking at it, so something left open in the background never inflates your numbers. You get today's total at the top, a weekly bar graph you can scroll back through, and a list of sites sorted by time spent. Open any site and it breaks down by path, so `youtube.com` splits into the videos and the `/shorts` that quietly ate your afternoon.
 
 ### Website Blocker
 
@@ -32,7 +32,7 @@ Put websites into groups and pause each group one of three ways:
 
 - **Usage Based.** The site blocks once you go over a daily time limit you set.
 - **Time Based.** The site blocks during the hours you pick, like work time or late at night.
-- **On each open.** Amn Shield stops you for a quick check in every time you open it.
+- **On each open.** AmniShield stops you for a quick check in every time you open it.
 
 ### Keyword Blocker
 

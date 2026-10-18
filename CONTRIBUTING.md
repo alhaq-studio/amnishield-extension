@@ -1,10 +1,10 @@
 <div align="center">
 
-# Contributing to Amn Shield
+# Contributing to AmniShield
 
-Thanks for being here. Amn Shield stays free because people pitch in, and that includes you.
+Thanks for being here. AmniShield stays free because people pitch in, and that includes you.
 
-[Discord](https://discord.com/invite/Vs9mwUtuCN) · [Report a bug](https://github.com/alhaq-studio/AmnShield-Extension/issues) · [Donate](https://AmniShield.com)
+[Discord](https://discord.com/invite/Vs9mwUtuCN) · [Report a bug](https://github.com/alhaq-studio/AmniShield-Extension/issues) · [Donate](https://AmniShield.com)
 
 </div>
 
@@ -23,8 +23,8 @@ Not a coder? Sharing the project and hanging out in the [Discord](https://discor
 
 ```bash
 # 1. Fork, then clone your fork
-git clone https://github.com/<you>/Amn Shield-extension.git
-cd Amn Shield-extension
+git clone https://github.com/<you>/AmniShield-extension.git
+cd AmniShield-extension
 
 # 2. Install dependencies
 npm install
@@ -67,7 +67,7 @@ The code splits across three layers.
 
 ## UX principles
 
-These keep every screen feeling like Amn Shield. Match them in any user facing text.
+These keep every screen feeling like AmniShield. Match them in any user facing text.
 
 - **Speak in first person.** "I'm helping you stay focused," not "Focus mode is active."
 - **No dashes.** Never use a dash in text the user reads.

@@ -1,21 +1,21 @@
-# Web Store Marketing C🌐 **Cross-Browser Support** - Works on Chrome, Firefox, and Edgepy
+# Web Store Marketing C **Cross-Browser Support** - Works on Chrome, Firefox, and Edgepy
 
-## ?? Chrome Web Store Listing
+## Chrome Web Store Listing
 
 ### Title
-Amn Shield - Islamic Content Blocker
+AmniShield - Islamic Content Blocker
 
 ### Short Description (132 characters max)
 Professional Islamic content blocker by Al-Haq Studio helping Muslims maintain halal browsing habits.
 
 ### Detailed Description
 ```
-??? **Amn Shield - Professional Islamic Content Blocker**
+**AmniShield - Professional Islamic Content Blocker**
 **Developed by Al-Haq Studio **
 
 Maintain halal browsing habits with our comprehensive content blocking solution designed specifically for the Muslim community by Islamic technology experts.
 
-**?? KEY FEATURES:**
+**KEY FEATURES:**
 ? **Smart Content Blocking** - Automatically blocks inappropriate websites and content
 ? **Social Media Control** - Optional blocking of major social platforms to reduce distractions  
 ? **Custom Keywords** - Add your own terms and keywords to block
@@ -23,31 +23,31 @@ Maintain halal browsing habits with our comprehensive content blocking solution 
 ? **Complete Privacy** - All data stored locally, no tracking or data collection
 ? **Cross-Browser Support** - Works on Chrome, Firefox, Edge, and Safari
 
-**?? PRIVACY FIRST:**
+**PRIVACY FIRST:**
 - All data stored locally on your device
 - No tracking or analytics
 - No external server communication
 - Encrypted settings storage
 - Open source and transparent
 
-**?? ABOUT Al-Haq Studio:**
+**ABOUT Al-Haq Studio:**
 Al-Haq Studio  is a specialized Islamic technology company dedicated to creating digital solutions that align with Islamic values and serve the global Muslim community.
 
-**?? PERFECT FOR:**
+**PERFECT FOR:**
 - Muslim families wanting safer browsing
 - Students avoiding online distractions
 - Professionals maintaining focus
 - Anyone seeking Islamic-compliant internet use
 - Parents implementing digital guidelines
 
-**?? COMMUNITY DRIVEN:**
+**COMMUNITY DRIVEN:**
 Developed by Muslim technologists following Islamic principles of promoting good (Ma'ruf) and preventing harm (Munkar).
 
-Transform your browsing experience while staying true to Islamic values. Install Amn Shield today and join thousands of Muslims creating a cleaner internet experience.
+Transform your browsing experience while staying true to Islamic values. Install AmniShield today and join thousands of Muslims creating a cleaner internet experience.
 
-**?? Contact:** https://alhaq.uk/contact
-**?? Company:** https://alhaq.uk
-**?? Support:** support@alhaq.uk
+**Contact:** https://alhaq.uk/contact
+**Company:** https://alhaq.uk
+**Support:** support@alhaq.uk
 
 *"And whoever fears Allah - He will make for him a way out" - Quran 65:2*
 
@@ -63,44 +63,44 @@ islamic, content-blocker, privacy, security, halal, muslim, deen, parental-contr
 
 ---
 
-## ?? Firefox Add-ons (AMO) Listing
+## Firefox Add-ons (AMO) Listing
 
 ### Name
-Amn Shield - Islamic Content Blocker
+AmniShield - Islamic Content Blocker
 
 ### Summary (250 characters max)
 Professional Islamic content blocker by Al-Haq Studio  helping Muslims maintain halal browsing habits. Block inappropriate content, social media, and custom keywords with complete privacy.
 
 ### Description
 ```
-??? **Amn Shield - Professional Islamic Content Blocker**
+**AmniShield - Professional Islamic Content Blocker**
 **By Al-Haq Studio **
 
 A comprehensive, privacy-first content blocking solution designed specifically for the Muslim community by Islamic technology experts who understand the unique needs of Muslim internet users.
 
 **KEY FEATURES:**
 
-?? **Smart Content Blocking**
+**Smart Content Blocking**
 - Automatic blocking of inappropriate websites and content
 - Pre-configured Islamic content filters
 - Real-time protection as you browse
 
-?? **Social Media Control**
+**Social Media Control**
 - Optional blocking of major social platforms
 - Reduce distractions and improve productivity
 - Maintain focus on beneficial content
 
-?? **Customizable Filtering**
+**Customizable Filtering**
 - Add your own keywords and terms
 - Personalized blocking preferences
 - Family-friendly configuration options
 
-?? **Advanced Security**
+**Advanced Security**
 - Password protection for settings
 - Local encryption of all data
 - No external data transmission
 
-?? **Cross-Browser Compatibility**
+**Cross-Browser Compatibility**
 - Works on Firefox, Chrome, Edge
 - Consistent experience across devices
 - Sync settings across browsers
@@ -130,14 +130,14 @@ Developed following Islamic principles of:
 - Parents implementing digital guidelines
 - Anyone wanting Islamic-compliant browsing
 
-Join thousands of Muslims who have transformed their browsing experience with Amn Shield. Create a cleaner, more focused internet environment that aligns with your Islamic values.
+Join thousands of Muslims who have transformed their browsing experience with AmniShield. Create a cleaner, more focused internet environment that aligns with your Islamic values.
 
 **Support & Company:**
 - Company: Al-Haq Studio 
 - Website: https://alhaq.uk
 - Contact: https://alhaq.uk/contact
 - Support: support@alhaq.uk
-- Source Code: github.com/HabibGHub/AmnShield-Extension
+- Source Code: github.com/HabibGHub/AmniShield-Extension
 
 *May Allah accept this effort and make it beneficial for the Ummah. Ameen.*
 
@@ -153,10 +153,10 @@ islamic, content-blocker, privacy, security, halal, muslim, web-filter, parental
 
 ---
 
-## ?? Edge Add-ons Store
+## Edge Add-ons Store
 
 ### Title
-Amn Shield - Islamic Content Blocker
+AmniShield - Islamic Content Blocker
 
 ### Short Description
 Professional Islamic content blocker by Al-Haq Studio for Muslims maintaining halal browsing habits with complete privacy protection.
@@ -167,7 +167,7 @@ Professional Islamic content blocker by Al-Haq Studio for Muslims maintaining ha
 
 ---
 
-## ?? Screenshot Descriptions
+## Screenshot Descriptions
 
 ### Screenshot 1: Main Interface
 **Title:** "Professional Islamic Interface by ADS"
@@ -191,7 +191,7 @@ Professional Islamic content blocker by Al-Haq Studio for Muslims maintaining ha
 
 ---
 
-## ?? Visual Assets Needed
+## Visual Assets Needed
 
 ### Icons Required
 - [ ] 16x16px - Toolbar icon (with ADS branding)
@@ -214,11 +214,11 @@ Professional Islamic content blocker by Al-Haq Studio for Muslims maintaining ha
 
 ---
 
-## ?? Launch Announcement
+## Launch Announcement
 
 ### Social Media Post
 ```
-??? Introducing Amn Shield by Al-Haq Studio !
+Introducing AmniShield by Al-Haq Studio !
 
 The professional Islamic content blocker developed by Muslim technologists for the Muslim community.
 
@@ -232,7 +232,7 @@ Available now on Chrome, Firefox, and Edge web stores!
 
 Help us spread the word and protect our Ummah's digital experience.
 
-#AmnShield #AlhaqDigital #ADS #IslamicTech #HalalBrowsing #MuslimDevelopers #ContentBlocker
+#AmniShield #AlhaqDigital #ADS #IslamicTech #HalalBrowsing #MuslimDevelopers #ContentBlocker
 
 Developed by: @AlhaqDigital
 Website: https://alhaq.uk
@@ -242,17 +242,17 @@ Download: [store links]
 
 ### Email Template
 ```
-Subject: ??? Amn Shield by Al-Haq Studio - Islamic Content Blocker Now Available
+Subject: AmniShield by Al-Haq Studio - Islamic Content Blocker Now Available
 
 Bismillah hirRahman nirRaheem
 Assalamu Alaikum wa Rahmatullahi wa Barakatuh,
 
-We're excited to announce the launch of **Amn Shield**, developed by **Al-Haq Studio ** - a professional Islamic content blocker designed specifically for the Muslim community.
+We're excited to announce the launch of **AmniShield**, developed by **Al-Haq Studio ** - a professional Islamic content blocker designed specifically for the Muslim community.
 
 **About Al-Haq Studio:**
 We are an Islamic technology company dedicated to creating digital solutions that align with Islamic values and serve the global Muslim community.
 
-**What is Amn Shield?**
+**What is AmniShield?**
 A comprehensive browser extension that helps Muslims maintain halal browsing habits by blocking inappropriate content, social media distractions, and custom keywords - all with complete privacy protection.
 
 **Key Features:**
@@ -268,10 +268,10 @@ A comprehensive browser extension that helps Muslims maintain halal browsing hab
 - Firefox Add-ons: [link]  
 - Edge Add-ons: [link]
 
-**Why Choose Amn Shield by ADS?**
-Created by Muslim developers at Al-Haq Studio following Islamic principles, Amn Shield helps you create a cleaner internet experience that aligns with your values while supporting Islamic business.
+**Why Choose AmniShield by ADS?**
+Created by Muslim developers at Al-Haq Studio following Islamic principles, AmniShield helps you create a cleaner internet experience that aligns with your values while supporting Islamic business.
 
-Join thousands of Muslims already using Amn Shield to transform their browsing experience.
+Join thousands of Muslims already using AmniShield to transform their browsing experience.
 
 **Company Contact:**
 - Al-Haq Studio 
@@ -287,7 +287,7 @@ The Al-Haq Studio Team
 
 ---
 
-## ?? Company Branding Guidelines
+## Company Branding Guidelines
 
 ### Al-Haq Studio  Messaging
 - Always mention "Developed by Al-Haq Studio "
@@ -316,7 +316,7 @@ The Al-Haq Studio Team
 - Show commitment to privacy and ethics
 - Demonstrate community focus
 
-## 📅 **Release History**
+## **Release History**
 
 ### Version 1.2.0 (August 2, 2025) - **Latest Stable Release**
 - Enhanced stability with save changes pattern

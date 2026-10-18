@@ -1,19 +1,19 @@
-# Privacy Policy - Amn Shield Extension
+# Privacy Policy - AmniShield Extension
 
-**Developer:** Al-Haq Studio  
-**Last Updated:** July 16, 2026  
+**Developer:** Al-Haq Studio
+**Last Updated:** July 16, 2026
 **Effective Date:** July 16, 2026
 
 ## Introduction
 
-Amn Shield ("we," "our," or "us") is developed by **Al-Haq Studio**, an Islamic software studio committed to protecting your privacy while providing faith-aligned digital solutions. This Privacy Policy explains how our browser extension collects, uses, and protects your information.
+AmniShield ("we," "our," or "us") is developed by **Al-Haq Studio**, an Islamic software studio committed to protecting your privacy while providing faith-aligned digital solutions. This Privacy Policy explains how our browser extension collects, uses, and protects your information.
 
 ## About Al-Haq Studio
 
 **Al-Haq Studio** is a dedicated Islamic technology initiative focused on creating digital solutions that protect attention and guard values. We follow strict privacy-first, local-first principles in all aspects of our development, ensuring complete respect for user privacy and data protection.
 
 **Developer Information:**
-- **Developer Name**: Al-Haq Studio  
+- **Developer Name**: Al-Haq Studio
 - **Website**: https://alhaq.uk
 - **Product Website**: https://amnishield.com
 - **Contact Email**: info@alhaq.uk
@@ -27,11 +27,11 @@ Amn Shield ("we," "our," or "us") is developed by **Al-Haq Studio**, an Islamic 
 - **Custom Keywords**: User-defined blocking patterns and rules
 
 ### Data We DO NOT Collect
-- ❌ Personal identification information (names, emails, accounts)
-- ❌ Browsing history
-- ❌ Website content or URLs visited
-- ❌ User analytics or telemetry tracking data
-- ❌ Any data transmitted to external servers
+- Personal identification information (names, emails, accounts)
+- Browsing history
+- Website content or URLs visited
+- User analytics or telemetry tracking data
+- Any data transmitted to external servers
 
 ## How We Use Information
 
