@@ -125,8 +125,10 @@ export function PasswordLock({
       <div className="card w-full max-w-sm p-6 relative">
         {mode === "unlock" && (
           <form onSubmit={handleUnlock} className="flex flex-col gap-5 text-center">
-            <div className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-surface-2 text-2xl">
-              🛡️
+            <div className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-surface-2 text-ink">
+              <svg className="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+              </svg>
             </div>
             <div>
               <h2 className="font-display text-2xl leading-none">AmniShield Active</h2>
@@ -166,8 +168,10 @@ export function PasswordLock({
         {mode === "recovery" && (
           <form onSubmit={handleRecovery} className="flex flex-col gap-5">
             <div className="text-center">
-              <div className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-surface-2 text-2xl">
-                🔑
+              <div className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-surface-2 text-ink">
+                <svg className="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" />
+                </svg>
               </div>
               <h2 className="font-display text-2xl leading-none mt-4">Password Recovery</h2>
               <p className="mt-2 text-xs text-muted">Answer your security question below to reset password.</p>
@@ -212,7 +216,7 @@ export function PasswordLock({
                 onClick={handleEmergencyResetClick}
                 className="text-xs font-semibold text-accent hover:underline"
               >
-                🚨 Emergency Reset
+                Emergency Reset
               </button>
             </div>
           </form>

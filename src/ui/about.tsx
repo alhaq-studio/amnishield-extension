@@ -3,11 +3,11 @@ import { btnPrimary, btnOutline } from "./components";
 
 const LINKS = {
   website: "https://alhaq.uk",
-  initiative: "https://alhaq.uk",
+  initiative: "https://alhaq-initiative.org",
   support: "https://alhaq.uk/support.html",
-  legal: "https://alhaq.uk/legal/index.html",
-  deleteAccount: "https://alhaq.uk/legal/delete-account.html",
-  github: "https://github.com/alhaq-studio/amnshield-extension",
+  legal: "https://amnishield.com/legal/privacy/",
+  deleteAccount: "https://amnishield.com/legal/delete-account/",
+  github: "https://github.com/alhaq-studio/amnishield-extension",
   email: "support@alhaq.uk",
   patreon: "https://www.patreon.com/alhaq",
   buymeacoffee: "https://www.buymeacoffee.com/alhaq",
@@ -32,7 +32,7 @@ export function AboutPanel({ onStartTour }: { onStartTour?: () => void }) {
       {/* Companion Apps Download Card */}
       <section className="card p-6 flex flex-col gap-4">
         <div className="flex items-center justify-between">
-          <p className="label mb-0">🖥️ Get AmniShield Companion Apps</p>
+          <p className="label mb-0">Get AmniShield Companion Apps</p>
           {onStartTour && (
             <button
               onClick={onStartTour}
@@ -46,16 +46,19 @@ export function AboutPanel({ onStartTour }: { onStartTour?: () => void }) {
         {/* Windows App */}
         <div className="rounded-xl border border-blue-500/20 bg-gradient-to-r from-blue-500/5 to-indigo-500/5 p-4">
           <div className="flex items-start gap-3">
-            <span className="text-2xl">💻</span>
+            <svg className="h-6 w-6 shrink-0 text-blue-500 mt-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <rect x="2" y="3" width="20" height="14" rx="2" />
+              <path d="M8 21h8M12 17v4" />
+            </svg>
             <div className="flex-1">
-              <p className="font-semibold text-sm text-ink">AmnShield Windows Guardian</p>
+              <p className="font-semibold text-sm text-ink">AmniShield Desktop Guardian</p>
               <p className="text-xs text-muted mt-1 leading-normal">
                 Desktop app blocker, web domain filter engine, usage tracker, and real-time extension sync.
                 Auto-connects with this browser extension via local HTTP API.
               </p>
               <div className="mt-3 flex flex-wrap gap-2">
                 <ArrowLink href={LINKS.windowsApp} className={`${btnPrimary} text-xs`}>
-                  ⬇️ Download for Windows
+                  Download for Windows
                 </ArrowLink>
                 <ArrowLink href={LINKS.windowsRepo} className={`${btnOutline} text-xs`}>
                   Source Code ↗
@@ -68,9 +71,12 @@ export function AboutPanel({ onStartTour }: { onStartTour?: () => void }) {
         {/* Android App */}
         <div className="rounded-xl border border-emerald-500/20 bg-gradient-to-r from-emerald-500/5 to-teal-500/5 p-4">
           <div className="flex items-start gap-3">
-            <span className="text-2xl">📱</span>
+            <svg className="h-6 w-6 shrink-0 text-emerald-500 mt-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <rect x="5" y="2" width="14" height="20" rx="2" />
+              <path d="M12 18h.01" />
+            </svg>
             <div className="flex-1">
-              <p className="font-semibold text-sm text-ink">AmnShield Android</p>
+              <p className="font-semibold text-sm text-ink">AmniShield Android</p>
               <p className="text-xs text-muted mt-1 leading-normal">
                 App blocker, keyword filter, Reels blocker, and focus mode for Android.
                 Pair with this extension for cross-device cloud sync.
@@ -125,7 +131,7 @@ export function AboutPanel({ onStartTour }: { onStartTour?: () => void }) {
       </section>
 
       <section className="card p-6 flex flex-col gap-4">
-        <h3 className="font-semibold text-sm">🤲 Support AmniShield</h3>
+        <h3 className="font-semibold text-sm">Support AmniShield</h3>
         <p className="text-xs text-muted leading-normal">
           Help us continue developing Islamic technology solutions for the Ummah. Your support enables us to keep this extension free, open-source, and beneficial for all Muslims.
         </p>
@@ -134,7 +140,7 @@ export function AboutPanel({ onStartTour }: { onStartTour?: () => void }) {
             href="https://amnishield.com"
             className={`${btnPrimary} w-fit text-center`}
           >
-            💝 Donate (Sadaqah)
+            Donate (Sadaqah)
           </ArrowLink>
           <p className="text-[11px] italic text-faint leading-normal">
             "The believer's shade on the Day of Resurrection will be his charity" - Hadith

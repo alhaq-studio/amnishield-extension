@@ -159,8 +159,7 @@ export function ProtectionPanel({
               rel="noreferrer noopener"
               className="inline-flex items-center gap-1.5 text-[11px] text-primary font-medium hover:underline transition"
             >
-              <span>⬇️</span>
-              <span>Don't have it yet? Download AmnShield Windows App →</span>
+              <span>Don't have it yet? Download AmniShield Desktop App</span>
             </a>
           </div>
         )}

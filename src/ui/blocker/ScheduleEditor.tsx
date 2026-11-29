@@ -119,8 +119,8 @@ function RangeEditor({ ranges, onChange }: { ranges: TimeRange[]; onChange: (ran
             onChange={(e) => onChange(ranges.map((x, j) => (j === i ? { ...x, end: clockToMinutes(e.target.value) } : x)))}
             className={inputCls}
           />
-          <button onClick={() => onChange(ranges.filter((_, j) => j !== i))} className="text-xs text-muted">
-            ✕
+          <button onClick={() => onChange(ranges.filter((_, j) => j !== i))} aria-label="Remove time range" className="text-xs text-muted">
+            &times;
           </button>
         </div>
       ))}

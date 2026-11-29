@@ -286,8 +286,10 @@ export function OnboardingTour({ settings, onComplete, onClose }: OnboardingTour
           {currentStep === 6 && (
             <div className="flex flex-col gap-5 my-auto animate-rise">
               <div className="flex items-center gap-3">
-                <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-500/20 border border-amber-500/40 text-amber-400 text-xl font-bold">
-                  🤲
+                <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-500/20 border border-amber-500/40 text-amber-400">
+                  <svg className="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" />
+                  </svg>
                 </div>
                 <div>
                   <span className="text-xs uppercase tracking-wider text-amber-400 font-medium">Community &amp; Sadaqah</span>
@@ -311,7 +313,7 @@ export function OnboardingTour({ settings, onComplete, onClose }: OnboardingTour
                     rel="noreferrer noopener"
                     className="px-4 py-2 rounded-xl text-xs font-bold text-[#140d26] bg-gradient-to-r from-amber-400 to-amber-500 hover:opacity-90 transition-all shadow-md cursor-pointer"
                   >
-                    💝 Donate (Sadaqah)
+                    Donate (Sadaqah)
                   </a>
                 </div>
                 <blockquote className="text-[11px] italic text-[#c8b8ff] border-l border-amber-500/40 pl-3 mt-1">

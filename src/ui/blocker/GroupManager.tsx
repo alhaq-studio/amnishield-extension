@@ -38,7 +38,7 @@ export function GroupManager({ groups, onChange }: { groups: BlockGroup[]; onCha
         <div className="rounded-2xl border border-accent/20 bg-accent/5 p-4 flex flex-col gap-3">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold uppercase tracking-wider text-accent flex items-center gap-1.5">
-              🛡️ AmniShield Windows App Rules (Enforced)
+              AmniShield Desktop App Rules (Enforced)
             </span>
             <span className="text-[10px] text-muted font-medium bg-surface px-2 py-0.5 rounded-md border border-line">
               Master Authority
@@ -48,11 +48,11 @@ export function GroupManager({ groups, onChange }: { groups: BlockGroup[]; onCha
           {adultActive && (
             <div className="flex items-center justify-between border-b border-line/50 pb-2">
               <div>
-                <p className="text-sm font-medium text-ink">🔞 Adult & NSFW Content Pack</p>
-                <p className="text-xs text-muted">24/7 Blocked via Windows App</p>
+                <p className="text-sm font-medium text-ink">Adult &amp; NSFW Content Pack</p>
+                <p className="text-xs text-muted">24/7 Blocked via Desktop App</p>
               </div>
               <span className="text-xs px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-600 font-semibold border border-emerald-500/20">
-                🔒 Enforced
+                Enforced
               </span>
             </div>
           )}
@@ -60,26 +60,26 @@ export function GroupManager({ groups, onChange }: { groups: BlockGroup[]; onCha
           {socialActive && (
             <div className="flex items-center justify-between border-b border-line/50 pb-2">
               <div>
-                <p className="text-sm font-medium text-ink">💬 Social Media Pack</p>
-                <p className="text-xs text-muted">24/7 Blocked via Windows App</p>
+                <p className="text-sm font-medium text-ink">Social Media Pack</p>
+                <p className="text-xs text-muted">24/7 Blocked via Desktop App</p>
               </div>
               <span className="text-xs px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-600 font-semibold border border-emerald-500/20">
-                🔒 Enforced
+                Enforced
               </span>
             </div>
           )}
 
           {windowsDomains.length > 0 && (
             <div className="flex flex-col gap-1.5">
-              <p className="text-sm font-medium text-ink">💻 Windows Companion Custom Sites</p>
+              <p className="text-sm font-medium text-ink">Desktop Companion Custom Sites</p>
               <div className="flex flex-wrap gap-1.5">
                 {windowsDomains.map((domain) => (
                   <span
                     key={domain}
                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-surface border border-line text-xs font-mono text-ink"
-                    title="Managed by AmniShield Windows App — Delete from Windows App only"
+                    title="Managed by AmniShield Desktop App — Delete from Desktop App only"
                   >
-                    🔒 {domain}
+                    {domain}
                   </span>
                 ))}
               </div>

@@ -54,9 +54,10 @@ export function GroupEditor({
               <span className="font-mono text-sm">{m}</span>
               <button
                 onClick={() => patch({ matchers: draft.matchers.filter((x) => x !== m) })}
+                aria-label={`Remove ${m}`}
                 className="text-xs text-faint transition-colors hover:text-ink"
               >
-                ✕
+                &times;
               </button>
             </div>
           ))}
