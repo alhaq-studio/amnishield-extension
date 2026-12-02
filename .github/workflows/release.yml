@@ -49,11 +49,11 @@ jobs:
 
       - name: Validate Manifest & Output Assets
         run: |
-          if [ ! -f .output/chrome-mv3/manifest.json ]; then
-            echo "❌ Error: manifest.json is missing in build output!"
+          if [ ! -f dist/chrome-mv3/manifest.json ]; then
+            echo "[ERROR] manifest.json is missing in build output!"
             exit 1
           fi
-          echo "✅ Build output validated successfully."
+          echo "[OK] Build output validated successfully."
 
   # =========================================================================
   # 2. BUILD, RELEASE & STORE SUBMISSION PHASE (Gated by Test Success)
@@ -83,7 +83,7 @@ jobs:
       - name: Package Extension Zips
         run: |
           mkdir -p release_zip
-          cd .output/chrome-mv3 && zip -r "../../release_zip/AmniShield-Extension-Edge.zip" . && cd ../..
+          cd dist/chrome-mv3 && zip -r "../../release_zip/AmniShield-Extension-Edge.zip" . && cd ../..
           cp release_zip/AmniShield-Extension-Edge.zip release_zip/AmniShield-Extension-Chrome-MV3.zip
 
       - name: Create / Update GitHub Release

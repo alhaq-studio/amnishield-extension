@@ -2,12 +2,12 @@ import fs from "fs";
 import path from "path";
 import { execSync } from "child_process";
 
-const distDir = path.resolve(".output/chrome-mv3");
-const cwsDir = path.resolve(".output/chrome-mv3-cws");
-const zipFile = path.resolve(".output/AmnShield-Browser-Extension-CWS.zip");
+const distDir = path.resolve("dist/chrome-mv3");
+const cwsDir = path.resolve("dist/chrome-mv3-cws");
+const zipFile = path.resolve("dist/AmniShield-Browser-Extension-CWS.zip");
 
 if (!fs.existsSync(distDir)) {
-  console.error("Error: .output/chrome-mv3 does not exist. Run wxt build first.");
+  console.error("Error: dist/chrome-mv3 does not exist. Run wxt build first.");
   process.exit(1);
 }
 
