@@ -9,7 +9,7 @@ import { evaluate, PASS } from "../core/blocker";
 import { activeSession, endSession } from "../core/focus";
 import { clearOnOpenGrants, pruneGrants, recordProceed } from "../core/grants";
 import { persist, startTracking, stopTracking, setWindowFocused, setPageVisible } from "../core/usage";
-import { pollGuardianStatus } from "../lib/guardianSync";
+import { pollDualSync } from "../lib/guardianSync";
 import { getSafeSearchRedirect } from "../lib/safeSearch";
 
 let focusedTabId: number | null = null;
@@ -40,7 +40,7 @@ async function syncDeclarativeNetRequestRules(): Promise<void> {
     const existingRules = await browser.declarativeNetRequest.getDynamicRules();
     const removeRuleIds = existingRules.map((r) => r.id);
 
-    const domainsList = Array.from(domainsToBlock).slice(0, 5000);
+    const domainsList = Array.from(domainsToBlock).slice(0, 30000);
     const addRules: chrome.declarativeNetRequest.Rule[] = domainsList.map((domain, idx) => ({
       id: idx + 1,
       priority: 100,
@@ -169,7 +169,7 @@ export default defineBackground(() => {
     if (alarm.name === "tick") {
       void persist();
       void evaluateFocused();
-      void pollGuardianStatus().then(() => syncDeclarativeNetRequestRules());
+      void pollDualSync().then(() => syncDeclarativeNetRequestRules());
     } else if (alarm.name === "focus-end") {
       void activeSession().then(() => evaluateAllTabs());
     } else if (alarm.name === "grant-end") {
@@ -179,12 +179,7 @@ export default defineBackground(() => {
 
   void activeSession().then(scheduleFocusEnd);
   void get("grants").then(scheduleGrantEnd);
-  void pollGuardianStatus().then(() => syncDeclarativeNetRequestRules());
-
-  // Fast 2-second polling interval for real-time Windows App rule updates
-  setInterval(() => {
-    void pollGuardianStatus().then(() => syncDeclarativeNetRequestRules());
-  }, 2000);
+  void pollDualSync().then(() => syncDeclarativeNetRequestRules());
 
   watch((changed) => {
     if ("focus" in changed) {
@@ -244,8 +239,6 @@ export default defineBackground(() => {
   browser.webNavigation.onBeforeNavigate.addListener(async (details) => {
     if (details.frameId !== 0) return;
     try {
-      await pollGuardianStatus();
-      await syncDeclarativeNetRequestRules();
       await evaluateTab(details.tabId, details.url, details.tabId === focusedTabId);
     } catch {}
 

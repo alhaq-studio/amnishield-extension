@@ -7,6 +7,7 @@ import {
   pullCloudPolicy,
   unpairCloudDevice,
 } from "../lib/cloudSync";
+import { activateLicenseKey, isPremium } from "../lib/license";
 import type { Settings } from "../lib/types";
 
 export function ProtectionPanel({
@@ -30,12 +31,34 @@ export function ProtectionPanel({
   const [pairingIsError, setPairingIsError] = useState(false);
   const [isPairingBusy, setIsPairingBusy] = useState(false);
 
+  const [licenseInput, setLicenseInput] = useState("");
+  const [hasProLicense, setHasProLicense] = useState(false);
+  const [licenseStatus, setLicenseStatus] = useState("");
+  const [licenseIsError, setLicenseIsError] = useState(false);
+
   useEffect(() => {
     void getCloudPairingState().then((state) => {
       setIsCloudPaired(state.isPaired);
       setPairedDeviceId(state.deviceId);
     });
+    void isPremium().then((prem) => setHasProLicense(prem));
   }, []);
+
+  const handleActivateLicense = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const key = licenseInput.trim();
+    if (!key) return;
+    const ok = await activateLicenseKey(key);
+    if (ok) {
+      setHasProLicense(true);
+      setLicenseInput("");
+      setLicenseIsError(false);
+      setLicenseStatus("Pro license activated offline via ECDSA P-256.");
+    } else {
+      setLicenseIsError(true);
+      setLicenseStatus("Invalid or expired license key.");
+    }
+  };
 
   const handlePairWithConsole = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -312,6 +335,47 @@ export function ProtectionPanel({
               </p>
             )}
           </div>
+        </div>
+
+        <hr className="border-line" />
+
+        {/* Offline Pro License Key */}
+        <div className="flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <div className="flex items-center gap-2">
+                <p className="font-semibold text-sm">Offline Pro License Key</p>
+                <span
+                  className={`px-2 py-0.5 rounded text-[10px] font-medium ${
+                    hasProLicense ? "bg-emerald-500/15 text-emerald-600" : "bg-surface-2 text-muted"
+                  }`}
+                >
+                  {hasProLicense ? "Pro Active" : "Free Core"}
+                </span>
+              </div>
+              <p className="text-xs text-muted mt-1 leading-normal">
+                Activate a Supporter Pass key offline using NIST P-256 ECDSA verification.
+              </p>
+            </div>
+          </div>
+          <form onSubmit={handleActivateLicense} className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              placeholder="Paste ECDSA license key..."
+              value={licenseInput}
+              onChange={(e) => setLicenseInput(e.target.value)}
+              className={`${inputCls} flex-1 min-w-[200px] font-mono text-xs`}
+              aria-label="Offline ECDSA Pro License Key"
+            />
+            <button type="submit" className={btnOutline}>
+              Activate
+            </button>
+          </form>
+          {licenseStatus && (
+            <p className={`text-xs font-medium ${licenseIsError ? "text-accent" : "text-teal-600"}`}>
+              {licenseStatus}
+            </p>
+          )}
         </div>
 
         <hr className="border-line" />

@@ -49,7 +49,10 @@ export function matchKeyword(loc: SiteLocation, rawPattern: string): boolean {
     return domainMatches(domain, p);
   }
 
-  return domain.split(".").includes(p);
+  const labels = domain.split(".");
+  return labels.some(
+    (label) => label === p || (p.includes("-") && label.includes(p)) || label.split("-").includes(p),
+  );
 }
 
 export function groupMatches(loc: SiteLocation, matchers: string[]): boolean {

@@ -1,7 +1,7 @@
 import { get, set } from "./storage";
 
 const SUPABASE_URL = "https://jrgpmcomvibgklmvnxud.supabase.co";
-const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImpyZ3BtY29tdmliZ2tsbXZueHVkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzA5MTQ1MjMsImV4cCI6MjA4NjQ5MDUyM30.4iL_L3W4h4l2_359UvjG52b575B5L74c653L7493b8E";
+const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImpyZ3BtY29tdmliZ2tsbXZueHVkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODM4NzE0MjQsImV4cCI6MjA5OTQ0NzQyNH0.JvPyt8ye2OCBsLXMBUoIOXUz1E5UHDHOY55oDH6Ce10";
 
 export interface CloudPolicyPayload {
   blocked_domains?: string[];

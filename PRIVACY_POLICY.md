@@ -1,8 +1,8 @@
 # Privacy Policy - AmniShield Extension
 
 **Developer:** Al-Haq Studio
-**Last Updated:** July 16, 2026
-**Effective Date:** July 16, 2026
+**Last Updated:** December 2, 2026
+**Effective Date:** December 2, 2026
 
 ## Introduction
 
@@ -16,8 +16,7 @@ AmniShield ("we," "our," or "us") is developed by **Al-Haq Studio**, an Islamic 
 - **Developer Name**: Al-Haq Studio
 - **Website**: https://alhaq.uk
 - **Product Website**: https://amnishield.com
-- **Contact Email**: info@alhaq.uk
-- **Support**: support@amnishield.com
+- **Support**: support@alhaq.uk
 
 ## Information We Collect
 
@@ -35,8 +34,10 @@ AmniShield ("we," "our," or "us") is developed by **Al-Haq Studio**, an Islamic 
 
 ## How We Use Information
 
-### Local Storage Only
-All data is stored locally on your device using the browser's secure `storage.local` API. Al-Haq Studio does not transmit any data to external servers.
+### Local Storage & Optional Sync
+All blocking preferences, schedules, usage counters, and salted SHA-256 passcodes are stored locally using `browser.storage.local`.
+- **Optional Local Companion Sync (`127.0.0.1:48192`)**: If AmniShield Desktop is running on the same computer, the extension synchronizes blocklists locally over `http://127.0.0.1:48192`.
+- **Optional Supabase Cloud Pairing**: If you explicitly pair the extension with `app.amnishield.com` using a 6-digit PIN, it fetches your `policy_payload` and sends online heartbeats to Supabase (`jrgpmcomvibgklmvnxud.supabase.co`). Core filtering works 100% offline without pairing.
 
 ### Data Usage
 - Settings are used to configure content blocking rules in real time.

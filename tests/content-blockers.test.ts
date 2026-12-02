@@ -31,7 +31,7 @@ const baseEvalInput = (url: string, settings: Settings) => {
   };
 };
 
-console.log("⏳ Bismillah - Running Content Blocker Tests...");
+console.log("[INFO] Bismillah - Running Content Blocker Tests...");
 
 // -------------------------------------------------------------
 // 1. ADULT CONTENT BLOCKER TESTS
@@ -121,4 +121,4 @@ console.log("Testing Strict Safe Search Redirects...");
   assert.strictEqual(disabled, null, "Should not redirect if safe search is disabled");
 }
 
-console.log("🚀 Alhamdulillah - All Content Blocker and Safe Search tests passed successfully!");
+console.log("[OK] Alhamdulillah - All Content Blocker and Safe Search tests passed successfully!");
