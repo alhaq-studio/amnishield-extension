@@ -222,7 +222,12 @@ export function App() {
           {tab === "usage" && <UsageView usage={usage} />}
           {tab === "website" && (
             <>
-              <GroupManager groups={draft.groups} onChange={(groups) => commit({ ...draft, groups })} />
+              <GroupManager
+                groups={draft.groups}
+                adultContentEnabled={draft.adultContentEnabled}
+                onOpenProtection={() => setTab("protection")}
+                onChange={(groups) => commit({ ...draft, groups })}
+              />
               <KeywordHelp />
             </>
           )}

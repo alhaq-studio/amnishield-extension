@@ -6,7 +6,17 @@ import { MODE_LABEL } from "./constants";
 import { GroupEditor } from "./GroupEditor";
 import { get } from "../../lib/storage";
 
-export function GroupManager({ groups, onChange }: { groups: BlockGroup[]; onChange: (groups: BlockGroup[]) => void }) {
+export function GroupManager({
+  groups,
+  adultContentEnabled = true,
+  onOpenProtection,
+  onChange,
+}: {
+  groups: BlockGroup[];
+  adultContentEnabled?: boolean;
+  onOpenProtection?: () => void;
+  onChange: (groups: BlockGroup[]) => void;
+}) {
   const [editing, setEditing] = useState<{ group: BlockGroup; isNew: boolean } | null>(null);
   const [windowsDomains, setWindowsDomains] = useState<string[]>([]);
   const [adultActive, setAdultActive] = useState<boolean>(false);
@@ -31,8 +41,36 @@ export function GroupManager({ groups, onChange }: { groups: BlockGroup[]; onCha
     );
   }
 
+  const isAdultShieldOn = adultContentEnabled || adultActive;
+
   return (
     <div className="flex flex-col gap-4">
+      {/* Adult/NSFW Always-On Shield Shortcut */}
+      <div className="card p-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2">
+            <p className="font-semibold text-sm text-ink">Adult/NSFW Content Blocker</p>
+            <span
+              className={`px-2 py-0.5 rounded text-[10px] font-medium ${
+                isAdultShieldOn
+                  ? "bg-emerald-500/15 text-emerald-600"
+                  : "bg-surface-2 text-muted"
+              }`}
+            >
+              {isAdultShieldOn ? "Active" : "Paused"}
+            </span>
+          </div>
+          <p className="text-xs text-muted mt-0.5">
+            Blocks pornography and sexually explicit websites at the network level.
+          </p>
+        </div>
+        {onOpenProtection && (
+          <button type="button" onClick={onOpenProtection} className={btnOutline}>
+            Manage in Protection
+          </button>
+        )}
+      </div>
+
       {/* Windows Enforced System Packs & Rules */}
       {(adultActive || socialActive || windowsDomains.length > 0) && (
         <div className="rounded-2xl border border-accent/20 bg-accent/5 p-4 flex flex-col gap-3">
