@@ -16,6 +16,10 @@ interface StoreShape {
   adultPackActive: boolean;
   socialPackActive: boolean;
   blockedDomains: string[];
+  cloudDeviceId: string;
+  cloudOwnerId: string;
+  cloudAuthToken: string;
+  cloudPairedAt: number;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -46,6 +50,10 @@ const DEFAULTS: StoreShape = {
   adultPackActive: false,
   socialPackActive: false,
   blockedDomains: [],
+  cloudDeviceId: "",
+  cloudOwnerId: "",
+  cloudAuthToken: "",
+  cloudPairedAt: 0,
 };
 
 export async function get<K extends keyof StoreShape>(key: K): Promise<StoreShape[K]> {

@@ -1,6 +1,12 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Toggle, btnPrimary, btnOutline, inputCls, selectCls } from "./components";
 import { hashPassword, hashSecurityAnswer } from "../lib/password";
+import {
+  claimPairingPin,
+  getCloudPairingState,
+  pullCloudPolicy,
+  unpairCloudDevice,
+} from "../lib/cloudSync";
 import type { Settings } from "../lib/types";
 
 export function ProtectionPanel({
@@ -16,6 +22,70 @@ export function ProtectionPanel({
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const [showQuestionForm, setShowQuestionForm] = useState(false);
+
+  const [pairingPin, setPairingPin] = useState("");
+  const [isCloudPaired, setIsCloudPaired] = useState(false);
+  const [pairedDeviceId, setPairedDeviceId] = useState("");
+  const [pairingStatus, setPairingStatus] = useState("");
+  const [pairingIsError, setPairingIsError] = useState(false);
+  const [isPairingBusy, setIsPairingBusy] = useState(false);
+
+  useEffect(() => {
+    void getCloudPairingState().then((state) => {
+      setIsCloudPaired(state.isPaired);
+      setPairedDeviceId(state.deviceId);
+    });
+  }, []);
+
+  const handlePairWithConsole = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanPin = pairingPin.replace(/[^0-9]/g, "").trim();
+    if (cleanPin.length !== 6) {
+      setPairingIsError(true);
+      setPairingStatus("Please enter a valid 6-digit PIN.");
+      return;
+    }
+
+    setIsPairingBusy(true);
+    setPairingIsError(false);
+    setPairingStatus("Connecting to Web Console...");
+
+    const res = await claimPairingPin(cleanPin);
+    setIsPairingBusy(false);
+    if (res.success && res.deviceId) {
+      setIsCloudPaired(true);
+      setPairedDeviceId(res.deviceId);
+      setPairingPin("");
+      setPairingIsError(false);
+      setPairingStatus("Linked to Web Console successfully.");
+    } else {
+      setPairingIsError(true);
+      setPairingStatus(res.message || "Failed to pair.");
+    }
+  };
+
+  const handleSyncCloudNow = async () => {
+    setIsPairingBusy(true);
+    setPairingIsError(false);
+    setPairingStatus("Syncing cloud policy...");
+    const payload = await pullCloudPolicy();
+    setIsPairingBusy(false);
+    if (payload) {
+      setPairingIsError(false);
+      setPairingStatus("Cloud policy synced.");
+    } else {
+      setPairingIsError(false);
+      setPairingStatus("Heartbeat sent. No new policy changes.");
+    }
+  };
+
+  const handleDisconnectCloud = async () => {
+    await unpairCloudDevice();
+    setIsCloudPaired(false);
+    setPairedDeviceId("");
+    setPairingIsError(false);
+    setPairingStatus("Disconnected from Web Console.");
+  };
 
   const handleSetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -166,22 +236,82 @@ export function ProtectionPanel({
 
         <hr className="border-line" />
 
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2">
-              <p className="font-semibold text-sm">AmniShield Cloud Sync</p>
-              <span className="px-1.5 py-0.2 rounded text-[10px] bg-primary/15 text-primary font-medium">
-                Cloud Connected
-              </span>
+        <div className="flex flex-col gap-4">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <div className="flex items-center gap-2">
+                <p className="font-semibold text-sm">AmniShield Cloud Sync</p>
+                <span
+                  className={`px-2 py-0.5 rounded text-[10px] font-medium ${
+                    isCloudPaired
+                      ? "bg-emerald-500/15 text-emerald-600"
+                      : "bg-surface-2 text-muted"
+                  }`}
+                >
+                  {isCloudPaired ? "Connected" : "Not Paired"}
+                </span>
+              </div>
+              <p className="text-xs text-muted mt-1 leading-normal">
+                Link this browser extension to your Web Admin Console (app.amnishield.com) with a 6-digit PIN to sync rules and domain filters.
+              </p>
             </div>
-            <p className="text-xs text-muted mt-1 leading-normal">
-              Synchronize custom blocklists and schedules directly with your AmniShield Cloud account.
-            </p>
+            <Toggle
+              on={settings.syncAppUsageEnabled ?? true}
+              onChange={(v) => onChange({ ...settings, syncAppUsageEnabled: v })}
+            />
           </div>
-          <Toggle
-            on={settings.syncAppUsageEnabled ?? true}
-            onChange={(v) => onChange({ ...settings, syncAppUsageEnabled: v })}
-          />
+
+          <div className="rounded-xl border border-line/80 bg-surface-2/40 p-4 flex flex-col gap-3">
+            {isCloudPaired ? (
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="text-xs text-muted">
+                  <span className="font-semibold text-ink">Linked Device:</span>{" "}
+                  <span className="font-mono">
+                    {pairedDeviceId.length > 14 ? `${pairedDeviceId.slice(0, 8)}...${pairedDeviceId.slice(-4)}` : pairedDeviceId}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isPairingBusy}
+                    onClick={handleSyncCloudNow}
+                    className={btnOutline}
+                  >
+                    Sync Now
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isPairingBusy}
+                    onClick={handleDisconnectCloud}
+                    className={btnOutline}
+                  >
+                    Disconnect
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <form onSubmit={handlePairWithConsole} className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  placeholder="Enter 6-Digit Web PIN"
+                  value={pairingPin}
+                  onChange={(e) => setPairingPin(e.target.value.replace(/[^0-9]/g, ""))}
+                  className={`${inputCls} flex-1 min-w-[180px] font-mono tracking-widest`}
+                  aria-label="6-Digit Web Console Pairing PIN"
+                />
+                <button type="submit" disabled={isPairingBusy} className={btnPrimary}>
+                  {isPairingBusy ? "Pairing..." : "Pair"}
+                </button>
+              </form>
+            )}
+            {pairingStatus && (
+              <p className={`text-xs font-medium ${pairingIsError ? "text-accent" : "text-teal-600"}`}>
+                {pairingStatus}
+              </p>
+            )}
+          </div>
         </div>
 
         <hr className="border-line" />
