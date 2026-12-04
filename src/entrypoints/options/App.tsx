@@ -104,8 +104,23 @@ export function App() {
       if (!settings.onboardingCompleted || hash === "#tour" || searchParams.get("tour") === "true") {
         setShowTour(true);
       }
+      if (hash === "#pair" || searchParams.get("pair") === "true") {
+        setTab("protection");
+      }
     }
   }, [ready, settings, draft, hash, searchParams]);
+
+  useEffect(() => {
+    const syncFromHash = () => {
+      if (window.location.hash === "#pair") {
+        setTab("protection");
+      } else if (window.location.hash === "#tour") {
+        setShowTour(true);
+      }
+    };
+    window.addEventListener("hashchange", syncFromHash);
+    return () => window.removeEventListener("hashchange", syncFromHash);
+  }, []);
 
   if (blockedDomainParam) {
     return <BlockedPage domain={blockedDomainParam} />;

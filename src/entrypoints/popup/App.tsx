@@ -6,11 +6,12 @@ import { FocusQuickControl } from "../../ui/focus";
 import { pollGuardianStatus, type GuardianStatus } from "../../lib/guardianSync";
 import { getCloudSyncStatus, type CloudSyncStatus } from "../../lib/cloudSync";
 
-async function openOptions(): Promise<void> {
-  const url = browser.runtime.getURL("/options.html");
-  const [existing] = await browser.tabs.query({ url });
+async function openOptions(hash = ""): Promise<void> {
+  const targetBase = browser.runtime.getURL("/options.html");
+  const url = `${targetBase}${hash}`;
+  const [existing] = await browser.tabs.query({ url: `${targetBase}*` });
   if (existing?.id != null) {
-    await browser.tabs.update(existing.id, { active: true });
+    await browser.tabs.update(existing.id, { url, active: true });
     if (existing.windowId != null) await browser.windows.update(existing.windowId, { focused: true });
   } else {
     await browser.tabs.create({ url });
@@ -55,7 +56,7 @@ function Header() {
 
   return (
     <header className="flex items-center justify-between">
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-1.5 flex-wrap">
         <h1 className="font-display text-2xl leading-none tracking-tight">AmniShield</h1>
         <span
           title={badgeTitle}
@@ -72,6 +73,15 @@ function Header() {
           />
           {badgeLabel}
         </span>
+        <button
+          type="button"
+          onClick={() => void openOptions("#pair")}
+          title="Open Pairing & Cloud Sync in Dashboard"
+          className="flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium tracking-wide bg-surface border border-line text-muted hover:text-ink hover:border-ink/40 transition-colors cursor-pointer"
+        >
+          <span>Pair</span>
+          <span className="text-[9px] opacity-70">-&gt;</span>
+        </button>
       </div>
       <span className="flex items-center gap-1.5 text-[11px] text-faint">
         <span className="h-1.5 w-1.5 rounded-full bg-ink/40" />

@@ -72,21 +72,42 @@ export async function pollGuardianStatus(): Promise<GuardianStatus | null> {
  * If daemon is offline, automatically falls back to AmniShield Cloud Sync.
  */
 export async function pollDualSync(): Promise<GuardianStatus | null> {
-  // 1. Primary: Local Windows Guardian daemon
-  const localStatus = await pollGuardianStatus();
-  if (localStatus) {
-    return localStatus;
+  const settings = await get("settings");
+  const [session, isPaired] = await Promise.all([
+    get("cloudAuthSession"),
+    get("isPairedWithConsole"),
+  ]);
+
+  const isStandalone = (settings.accountMode ?? "standalone") === "standalone" && !isPaired && !session;
+
+  // 1. Primary: Local Windows Guardian daemon (only if local sync enabled)
+  if (settings.syncRulesEnabled !== false) {
+    const localStatus = await pollGuardianStatus();
+    if (localStatus) {
+      return localStatus;
+    }
+  }
+
+  // In standalone mode, perform zero remote network calls
+  if (isStandalone) {
+    return null;
   }
 
   // 2. Secondary: Cloud Sync Fallback
   const cloudPolicy = await pullCloudPolicy();
   if (cloudPolicy) {
+    const categories = Array.isArray(cloudPolicy.blocked_categories)
+      ? cloudPolicy.blocked_categories.map((c) => String(c).trim().toLowerCase())
+      : [];
+    const hasAdultPack =
+      categories.some((c) => c === "adult" || c === "porn" || c === "nsfw") ||
+      cloudPolicy.allow_unblur === false;
     return {
       status: "cloud_synced",
       sync_source: "cloud_account",
       custom_domains: cloudPolicy.blocked_domains || [],
       banned_domains: cloudPolicy.blocked_domains || [],
-      adult_pack_active: cloudPolicy.strict_mode,
+      adult_pack_active: hasAdultPack,
       web_filter_enabled: true,
     };
   }

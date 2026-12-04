@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Toggle, btnPrimary, btnOutline, btnGhost, inputCls, selectCls } from "./components";
 import { hashPassword, hashSecurityAnswer } from "../lib/password";
+import { get } from "../lib/storage";
 import {
   defaultFocusModePolicy,
   defaultReelBlocker,
@@ -9,7 +10,6 @@ import {
   type UserProfileConfig,
 } from "../lib/types";
 import {
-  claimConsolePairingPin,
   getCloudSyncStatus,
   pullAndApplyCloudPolicy,
   pushLocalPolicyToCloud,
@@ -18,9 +18,14 @@ import {
   signOutCloudAccount,
   signUpCloudAccount,
   unpairConsoleDevice,
+  checkDeviceQuota,
+  MAX_PAIRED_DEVICES,
   type ApplyMode,
   type CloudSyncStatus,
+  type PairingResult,
 } from "../lib/cloudSync";
+import { PairDeviceModal } from "./PairDeviceModal";
+import { SyncConflictResolutionModal } from "./SyncConflictResolutionModal";
 
 const AVAILABLE_CATEGORIES: { id: string; label: string }[] = [
   { id: "adult", label: "Adult / NSFW" },
@@ -50,11 +55,16 @@ export function ProtectionPanel({
   const [authEmail, setAuthEmail] = useState("");
   const [authPassword, setAuthPassword] = useState("");
   const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
-  const [pairingPin, setPairingPin] = useState("");
-  const [deviceNameInput, setDeviceNameInput] = useState("AmniShield Browser Extension");
   const [syncBusy, setSyncBusy] = useState(false);
   const [syncBanner, setSyncBanner] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [showPullModal, setShowPullModal] = useState(false);
+
+  // Pair & Rule Conflict Resolution Modals
+  const [showPairModal, setShowPairModal] = useState(false);
+  const [showConflictModal, setShowConflictModal] = useState(false);
+  const [pendingPairingResult, setPendingPairingResult] = useState<PairingResult | null>(null);
+  const [activeDeviceCount, setActiveDeviceCount] = useState<number>(0);
+  const [localBlockedDomains, setLocalBlockedDomains] = useState<string[]>([]);
 
   // Profile Setup State
   const [profileOpen, setProfileOpen] = useState(false);
@@ -74,11 +84,26 @@ export function ProtectionPanel({
   const refreshSyncStatus = async () => {
     const st = await getCloudSyncStatus();
     setSyncStatus(st);
-    if (st.deviceName) setDeviceNameInput(st.deviceName);
+    const targetUserId = st.userId || st.ownerId;
+    if (targetUserId) {
+      const q = await checkDeviceQuota(targetUserId, st.deviceId);
+      setActiveDeviceCount(q.activeCount > 0 ? q.activeCount : st.isPairedWithConsole ? 1 : 0);
+    } else {
+      setActiveDeviceCount(st.isPairedWithConsole ? 1 : 0);
+    }
   };
 
   useEffect(() => {
     void refreshSyncStatus();
+    void get("blockedDomains").then((d) => setLocalBlockedDomains(d ?? []));
+    const openPairFromHash = () => {
+      if (typeof window !== "undefined" && window.location.hash === "#pair") {
+        setShowPairModal(true);
+      }
+    };
+    openPairFromHash();
+    window.addEventListener("hashchange", openPairFromHash);
+    return () => window.removeEventListener("hashchange", openPairFromHash);
   }, []);
 
   useEffect(() => {
@@ -176,21 +201,14 @@ export function ProtectionPanel({
     }
   };
 
-  const handlePairPin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!pairingPin.trim()) return;
-    setSyncBusy(true);
-    setSyncBanner(null);
-    try {
-      const res = await claimConsolePairingPin(pairingPin, deviceNameInput);
-      setSyncBanner({ type: res.success ? "success" : "error", text: res.message });
-      if (res.success) {
-        setPairingPin("");
-        await refreshSyncStatus();
-      }
-    } finally {
-      setSyncBusy(false);
-    }
+  const handlePairingSuccess = (res: PairingResult) => {
+    setPendingPairingResult(res);
+    setShowConflictModal(true);
+    setSyncBanner({
+      type: "success",
+      text: res.message || "Pairing handshake connected. Please choose your active rules.",
+    });
+    void refreshSyncStatus();
   };
 
   const handleUnpair = async () => {
@@ -421,6 +439,53 @@ export function ProtectionPanel({
           </span>
         </div>
 
+        {/* Setup Architecture Mode Switcher */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl bg-surface-2/70 border border-line p-3.5">
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-bold uppercase tracking-wider text-ink">Architecture Mode</span>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider border ${
+                  settings.accountMode === "cloud_sync"
+                    ? "bg-[#3b82f6]/20 text-[#60a5fa] border-[#3b82f6]/30"
+                    : "bg-emerald-500/20 text-emerald-400 border-emerald-500/30"
+                }`}
+              >
+                {settings.accountMode === "cloud_sync" ? "Cloud Sync Active" : "Offline Standalone"}
+              </span>
+            </div>
+            <p className="text-xs text-muted mt-0.5">
+              {settings.accountMode === "cloud_sync"
+                ? "Multi-device cloud synchronization enabled. Rules sync across Android, Windows, and Web Console."
+                : "Complete offline standalone mode. 100% on-device rules, schedules, and license checks with zero network requests."}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const nextMode = settings.accountMode === "cloud_sync" ? "standalone" : "cloud_sync";
+              const isCloud = nextMode === "cloud_sync";
+              onChange({
+                ...settings,
+                accountMode: nextMode,
+                syncRulesEnabled: isCloud,
+                personalCloudSyncEnabled: isCloud,
+                syncAppUsageEnabled: isCloud,
+              });
+              setSyncBanner({
+                type: "success",
+                text: isCloud
+                  ? "Switched to Ecosystem Cloud Sync Mode."
+                  : "Switched to Complete Offline Standalone Mode. Zero remote network calls.",
+              });
+              void refreshSyncStatus();
+            }}
+            className={`${btnOutline} text-xs py-1.5 px-3 shrink-0`}
+          >
+            {settings.accountMode === "cloud_sync" ? "Switch to Offline Standalone" : "Switch to Cloud Sync Mode"}
+          </button>
+        </div>
+
         {/* Live Sync Metadata Summary */}
         <div className="rounded-xl bg-surface-2/60 border border-line p-3.5 text-xs flex flex-col gap-1.5">
           <div className="flex items-center justify-between">
@@ -500,45 +565,35 @@ export function ProtectionPanel({
 
         <hr className="border-line" />
 
-        {/* Console 6-Digit PIN Pairing */}
-        <div className="flex flex-col gap-3">
-          <div className="flex items-center justify-between">
+        {/* Device Pairing (QR Code & 6-Digit PIN) */}
+        <div id="pair-section" className="flex flex-col gap-3">
+          <div className="flex items-center justify-between flex-wrap gap-2">
             <div>
-              <p className="font-semibold text-sm">Admin Console PIN Pairing</p>
+              <div className="flex items-center gap-2">
+                <p className="font-semibold text-sm">Device Pairing (QR Code &amp; 6-Digit PIN)</p>
+                <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded-full bg-state border border-line text-muted">
+                  Slot usage: {activeDeviceCount} / {MAX_PAIRED_DEVICES}
+                </span>
+              </div>
               <p className="text-xs text-muted mt-0.5">
-                Link this browser with a 6-digit pairing PIN generated in the AmniShield Web Console.
+                Pair with your Android Phone or Web Admin Console using symmetric QR code scan or 6-digit PIN.
               </p>
             </div>
-            {syncStatus?.isPairedWithConsole && (
-              <button type="button" onClick={() => void handleUnpair()} className={`${btnOutline} text-xs`}>
-                Unpair
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowPairModal(true)}
+                className={`${btnPrimary} text-xs py-1.5 px-3.5`}
+              >
+                Pair Device (QR / PIN)
               </button>
-            )}
+              {syncStatus?.isPairedWithConsole && (
+                <button type="button" onClick={() => void handleUnpair()} className={`${btnOutline} text-xs py-1.5 px-3`}>
+                  Unpair
+                </button>
+              )}
+            </div>
           </div>
-
-          {!syncStatus?.isPairedWithConsole && (
-            <form onSubmit={handlePairPin} className="flex flex-col sm:flex-row gap-2.5">
-              <input
-                type="text"
-                placeholder="Device label (e.g. Work Browser)"
-                value={deviceNameInput}
-                onChange={(e) => setDeviceNameInput(e.target.value)}
-                className={`${inputCls} flex-1`}
-              />
-              <input
-                type="text"
-                placeholder="6-digit Console PIN"
-                value={pairingPin}
-                onChange={(e) => setPairingPin(e.target.value)}
-                maxLength={12}
-                className={`${inputCls} sm:w-40 font-mono`}
-                required
-              />
-              <button type="submit" disabled={syncBusy} className={`${btnOutline} text-xs shrink-0`}>
-                Pair Device
-              </button>
-            </form>
-          )}
         </div>
 
         <hr className="border-line" />
@@ -1080,6 +1135,47 @@ export function ProtectionPanel({
           </div>
         )}
       </section>
+
+      <PairDeviceModal
+        isOpen={showPairModal}
+        onClose={() => {
+          setShowPairModal(false);
+          if (typeof window !== "undefined" && window.location.hash === "#pair") {
+            window.history.replaceState(null, "", window.location.pathname + window.location.search);
+          }
+        }}
+        onPairingComplete={handlePairingSuccess}
+        activeDeviceCount={activeDeviceCount}
+      />
+
+      <SyncConflictResolutionModal
+        isOpen={showConflictModal}
+        onClose={() => {
+          setShowConflictModal(false);
+          setPendingPairingResult(null);
+          void refreshSyncStatus();
+        }}
+        onResolved={(choice) => {
+          setSyncBanner({
+            type: "success",
+            text:
+              choice === "remote"
+                ? "Remote rules and Master PIN applied successfully."
+                : "Extension rules synchronized and pushed to cloud successfully.",
+          });
+          setPendingPairingResult(null);
+          void refreshSyncStatus();
+        }}
+        remotePayload={pendingPairingResult?.policyPayload ?? null}
+        isManaged={Boolean(pendingPairingResult?.isManaged)}
+        pairingMeta={{
+          deviceId: pendingPairingResult?.deviceId,
+          ownerId: pendingPairingResult?.ownerId,
+          deviceName: pendingPairingResult?.deviceName,
+        }}
+        localSettings={settings}
+        localBlockedDomains={localBlockedDomains}
+      />
     </div>
   );
 }

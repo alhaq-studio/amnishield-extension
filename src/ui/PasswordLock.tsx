@@ -34,7 +34,7 @@ export function PasswordLock({
 
     const isMatch = await verifyPassword(password, storedHash);
     if (isMatch) {
-      if (!storedHash.startsWith("v2$")) {
+      if (!storedHash.startsWith("v3$")) {
         const upgradedHash = await hashPassword(password);
         await onUpgradePassword(upgradedHash);
       }

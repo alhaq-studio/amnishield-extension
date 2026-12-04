@@ -3,14 +3,14 @@
 ## Chrome Web Store Listing
 
 ### Title
-Amn Shield - Islamic Content Blocker
+Amni Shield - Islamic Content Blocker
 
 ### Short Description (132 characters max)
 Professional Islamic content blocker by Al-Haq Studio helping Muslims maintain halal browsing habits.
 
 ### Detailed Description
 ```
-??? **Amn Shield - Professional Islamic Content Blocker**
+??? **Amni Shield - Professional Islamic Content Blocker**
 **Developed by Al-Haq Studio **
 
 Maintain halal browsing habits with our comprehensive content blocking solution designed specifically for the Muslim community by Islamic technology experts.

@@ -174,10 +174,16 @@ const STRING_DAY_MAP: Record<string, number> = {
 };
 
 /**
- * Normalizes `selectedDays` from PolicyPayload v2 (1=Sun..7=Sat) or fallback
- * 0-based (0=Sun..6=Sat) or string day names into JS weekday numbers (0=Sun..6=Sat).
+ * Normalizes `selectedDays` from canonical PolicyPayload v2 (1=Sun..7=Sat) or explicit
+ * 0-based JS weekday numbers (0=Sun..6=Sat) or string day names into JS weekday numbers (0=Sun..6=Sat).
+ *
+ * Pass `indexing = "zero-based"` whenever supplying JS `Date.getDay()` indices so weekday sets
+ * without Sunday (e.g. Mon-Fri `[1,2,3,4,5]`) are never misinterpreted as 1-based Sun-Thu.
  */
-export function normalizeScheduleDays(selectedDays?: Array<number | string>): number[] {
+export function normalizeScheduleDays(
+  selectedDays?: Array<number | string>,
+  indexing: "one-based" | "zero-based" = "one-based",
+): number[] {
   if (!Array.isArray(selectedDays) || selectedDays.length === 0) {
     return [0, 1, 2, 3, 4, 5, 6];
   }
@@ -202,10 +208,10 @@ export function normalizeScheduleDays(selectedDays?: Array<number | string>): nu
   }
 
   if (numericValues.length > 0) {
-    // If 0 is present and 7 is not present, treat numeric values as 0-based (0=Sun..6=Sat)
-    const isZeroBased = numericValues.includes(0) && !numericValues.includes(7);
+    const treatZeroBased =
+      indexing === "zero-based" || (numericValues.includes(0) && !numericValues.includes(7));
     for (const n of numericValues) {
-      if (isZeroBased) {
+      if (treatZeroBased) {
         if (n >= 0 && n <= 6) resolvedDays.add(n);
       } else {
         // Canonical PolicyPayload v2: 1=Sun .. 7=Sat

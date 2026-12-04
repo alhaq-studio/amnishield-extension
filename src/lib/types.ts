@@ -141,9 +141,15 @@ export interface LegacyScheduleObject {
   days?: Array<number | string>;
 }
 
+export const MAX_PAIRED_DEVICES = 5;
+export const ERR_DEVICE_LIMIT_REACHED = "ERR_DEVICE_LIMIT_REACHED";
+
 export interface PolicyPayloadV2 {
   schema_version?: number;
+  schema_minor?: number;
+  payload_version?: string;
   updated_at?: string;
+  apply_mode?: "MERGE" | "FORCE_REPLACE";
   strict_mode?: boolean;
   allow_unblur?: boolean;
   blocked_apps?: string[];
@@ -155,7 +161,15 @@ export interface PolicyPayloadV2 {
   focus_mode?: Partial<FocusModePolicyConfig>;
   schedules?: PolicyScheduleRule[] | LegacyScheduleObject;
   launch_limits?: LaunchLimitRule[];
+  unified_rules?: unknown[];
+  always_on_shields?: Record<string, unknown>;
+  screen_time_limits?: unknown[];
+  global_daily_limit_minutes?: number;
   daily_limit_minutes?: number;
+  masterPinEnabled?: boolean;
+  masterPinHash?: string | null;
+  master_pin_enabled?: boolean;
+  master_pin_hash?: string | null;
 }
 
 export interface UserProfileConfig {
@@ -203,8 +217,13 @@ export interface Settings {
   launchLimits?: LaunchLimitRule[];
   namedBlockLists?: Record<string, string[]>;
   blockedApps?: string[];
+  unifiedRules?: unknown[];
+  alwaysOnShields?: Record<string, unknown>;
+  screenTimeLimits?: unknown[];
+  globalDailyLimitMinutes?: number;
   userProfile?: UserProfileConfig;
   personalCloudSyncEnabled?: boolean;
+  accountMode?: "standalone" | "cloud_sync" | "console_managed";
 }
 
 export function defaultReelBlocker(): ReelBlockerConfig {

@@ -38,12 +38,16 @@ export interface StoreShape {
   cloudAuthToken: string;
   cloudDeviceId: string;
   cloudDeviceName: string;
+  pairedOwnerId: string;
   isPairedWithConsole: boolean;
   isConsoleManaged: boolean;
   cachedPolicyPayload: PolicyPayloadV2 | null;
   lastPolicySyncTimestamp: number;
+  lastRemoteApplyTimestamp: number;
   lastSyncError: string;
   preSyncSnapshot: PreSyncRuleSnapshot | null;
+  syncVaultDekB64: string;
+  pendingRemotePolicyConflict: { payload: PolicyPayloadV2; receivedAt: number } | null;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -53,9 +57,10 @@ export const DEFAULT_SETTINGS: Settings = {
   adultContentEnabled: true,
   safeSearchEnabled: true,
   theme: "cosmic",
-  syncRulesEnabled: true,
-  syncAppUsageEnabled: true,
-  syncWebUsageEnabled: true,
+  accountMode: "standalone",
+  syncRulesEnabled: false,
+  syncAppUsageEnabled: false,
+  syncWebUsageEnabled: false,
   smartRecommendationsEnabled: true,
   strictMode: false,
   allowUnblur: true,
@@ -67,7 +72,7 @@ export const DEFAULT_SETTINGS: Settings = {
   launchLimits: [],
   namedBlockLists: {},
   blockedApps: [],
-  personalCloudSyncEnabled: true,
+  personalCloudSyncEnabled: false,
 };
 
 const DEFAULTS: StoreShape = {
@@ -89,12 +94,16 @@ const DEFAULTS: StoreShape = {
   cloudAuthToken: "",
   cloudDeviceId: "",
   cloudDeviceName: "AmniShield Browser Extension",
+  pairedOwnerId: "",
   isPairedWithConsole: false,
   isConsoleManaged: false,
   cachedPolicyPayload: null,
   lastPolicySyncTimestamp: 0,
+  lastRemoteApplyTimestamp: 0,
   lastSyncError: "",
   preSyncSnapshot: null,
+  syncVaultDekB64: "",
+  pendingRemotePolicyConflict: null,
 };
 
 export async function get<K extends keyof StoreShape>(key: K): Promise<StoreShape[K]> {

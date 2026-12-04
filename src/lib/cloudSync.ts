@@ -8,9 +8,27 @@ import {
   type PreSyncRuleSnapshot,
   type Settings,
   type UserProfileConfig,
+  MAX_PAIRED_DEVICES,
+  ERR_DEVICE_LIMIT_REACHED,
 } from "./types";
 import { normalizeScheduleDays } from "../core/blocker";
 import { activateLicenseKey } from "./license";
+import {
+  DEFAULT_KDF_ITERATIONS,
+  decodeBase64,
+  decryptRecord,
+  deriveKek,
+  encodeBase64,
+  encryptRecord,
+  generateDek,
+  generateSalt,
+  isEncryptedEnvelope,
+  unwrapDek,
+  wrapDek,
+} from "./syncCrypto";
+import QRCode from "qrcode";
+
+export { MAX_PAIRED_DEVICES, ERR_DEVICE_LIMIT_REACHED };
 
 export const SUPABASE_URL = "https://jrgpmcomvibgklmvnxud.supabase.co";
 export const SUPABASE_ANON_KEY =
@@ -43,6 +61,7 @@ export interface CloudSyncStatus {
   isConsoleManaged: boolean;
   userEmail?: string;
   userId?: string;
+  ownerId?: string;
   deviceId?: string;
   deviceName?: string;
   lastSyncedAt?: number;
@@ -55,9 +74,34 @@ export interface PairingResult {
   success: boolean;
   deviceId?: string;
   ownerId?: string;
+  deviceName?: string;
   isManaged: boolean;
   policyPayload?: PolicyPayloadV2 | null;
+  errorCode?: string;
+  requiresResolution?: boolean;
+  activeCount?: number;
   message: string;
+}
+
+export interface ExtensionPairingSession {
+  pin: string;
+  qrSvg: string;
+  qrDataUrl: string;
+  qrUrl: string;
+  deviceId: string;
+  expiresAt: number;
+}
+
+function generateUuidV4(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 function cleanDomainEntry(raw: string): string {
@@ -82,11 +126,14 @@ function parseClockMinutes(clock: string | undefined, fallback: number): number 
 /**
  * Converts JS 0-based weekday array (0=Sun..6=Sat) or mixed input into canonical PolicyPayload v2 1-based days (1=Sun..7=Sat).
  */
-export function toCanonicalOneBasedDays(rawDays?: Array<number | string>): number[] {
+export function toCanonicalOneBasedDays(
+  rawDays?: Array<number | string>,
+  indexing: "one-based" | "zero-based" = "one-based",
+): number[] {
   if (!Array.isArray(rawDays) || rawDays.length === 0) {
     return [1, 2, 3, 4, 5, 6, 7];
   }
-  const jsDays = normalizeScheduleDays(rawDays);
+  const jsDays = normalizeScheduleDays(rawDays, indexing);
   return Array.from(new Set(jsDays.map((d) => d + 1))).sort((a, b) => a - b);
 }
 
@@ -434,16 +481,59 @@ export async function applyPolicyPayload(
     nextSettings.launchLimits = [];
   }
 
+  // 7b. Cross-platform PolicyPayload v2.1 Android fields preserved on round-trip
+  if (Array.isArray(payload.unified_rules)) {
+    nextSettings.unifiedRules = payload.unified_rules;
+  } else if (mode === "FORCE_REPLACE") {
+    nextSettings.unifiedRules = [];
+  }
+
+  if (payload.always_on_shields && typeof payload.always_on_shields === "object") {
+    nextSettings.alwaysOnShields = payload.always_on_shields;
+  } else if (mode === "FORCE_REPLACE") {
+    nextSettings.alwaysOnShields = undefined;
+  }
+
+  if (Array.isArray(payload.screen_time_limits)) {
+    nextSettings.screenTimeLimits = payload.screen_time_limits;
+  } else if (mode === "FORCE_REPLACE") {
+    nextSettings.screenTimeLimits = [];
+  }
+
+  if (typeof payload.global_daily_limit_minutes === "number") {
+    nextSettings.globalDailyLimitMinutes = payload.global_daily_limit_minutes;
+  } else if (mode === "FORCE_REPLACE") {
+    nextSettings.globalDailyLimitMinutes = undefined;
+  }
+
+  // 8. Master PIN / Security Lock Configuration
+  const remotePinEnabled = payload.masterPinEnabled ?? payload.master_pin_enabled;
+  const remotePinHash = payload.masterPinHash ?? payload.master_pin_hash;
+  if (remotePinEnabled !== undefined) {
+    if (
+      remotePinEnabled &&
+      typeof remotePinHash === "string" &&
+      (remotePinHash.startsWith("v2$") || remotePinHash.startsWith("v3$"))
+    ) {
+      nextSettings.password = remotePinHash;
+    } else if (remotePinEnabled === false && mode === "FORCE_REPLACE") {
+      nextSettings.password = "";
+    }
+  }
+
   const nowTs = Date.now();
+  // Write remote-apply suppression timestamp FIRST so background.ts storage watcher does not echo domains back to cloud
+  await set("lastRemoteApplyTimestamp", nowTs);
   await Promise.all([
     set("settings", nextSettings),
     set("blockedDomains", finalDomains),
     set("guardianCustomDomains", finalGuardianCustom),
-    set("adultPackActive", Boolean(nextSettings.adultContentEnabled || nextSettings.strictMode)),
+    set("adultPackActive", Boolean(nextSettings.adultContentEnabled)),
     set("socialPackActive", nextSocialPack),
     set("cachedPolicyPayload", payload),
     set("lastPolicySyncTimestamp", nowTs),
     set("lastSyncError", ""),
+    set("pendingRemotePolicyConflict", null),
   ]);
 
   const domainsCount = finalDomains.length;
@@ -543,6 +633,8 @@ export async function exportLocalPolicyPayload(): Promise<PolicyPayloadV2> {
 
   return {
     schema_version: 2,
+    schema_minor: 1,
+    payload_version: "2.1",
     updated_at: new Date().toISOString(),
     strict_mode: Boolean(settings.strictMode),
     allow_unblur: settings.allowUnblur !== false,
@@ -555,7 +647,16 @@ export async function exportLocalPolicyPayload(): Promise<PolicyPayloadV2> {
     focus_mode: focusMode,
     schedules: Array.from(scheduleMap.values()),
     launch_limits: settings.launchLimits ?? [],
-    daily_limit_minutes: reelBlocker.daily_limit_minutes ?? 30,
+    ...(Array.isArray(settings.unifiedRules) ? { unified_rules: settings.unifiedRules } : {}),
+    ...(settings.alwaysOnShields ? { always_on_shields: settings.alwaysOnShields } : {}),
+    ...(Array.isArray(settings.screenTimeLimits) ? { screen_time_limits: settings.screenTimeLimits } : {}),
+    ...(typeof settings.globalDailyLimitMinutes === "number"
+      ? { global_daily_limit_minutes: settings.globalDailyLimitMinutes }
+      : {}),
+    masterPinEnabled: Boolean(settings.password),
+    masterPinHash: settings.password || null,
+    master_pin_enabled: Boolean(settings.password),
+    master_pin_hash: settings.password || null,
   };
 }
 
@@ -604,34 +705,43 @@ async function ensureExtensionDeviceForSession(session: CloudAuthSession): Promi
   let deviceId = await get("cloudDeviceId");
   const deviceName = (await get("cloudDeviceName")) || "AmniShield Browser Extension";
 
+  // Normalize non-UUID legacy local IDs
+  if (deviceId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(deviceId)) {
+    deviceId = "";
+  }
+
   try {
-    // Check if user already has an extension device in Supabase
-    const queryUrl = `${SUPABASE_URL}/rest/v1/devices?or=(user_id.eq.${session.userId},owner_id.eq.${session.userId})&platform=eq.extension&select=id,device_name,policy_payload&limit=1`;
-    const existingRes = await fetch(queryUrl, {
-      method: "GET",
-      headers: {
-        apikey: SUPABASE_ANON_KEY,
-        Authorization: `Bearer ${session.accessToken}`,
-      },
-    });
-    if (existingRes.ok) {
-      const rows = await existingRes.json();
-      if (Array.isArray(rows) && rows.length > 0 && rows[0].id) {
-        deviceId = String(rows[0].id);
-        await set("cloudDeviceId", deviceId);
-        return deviceId;
+    // Prefer this browser's own existing device row if already registered under this user
+    if (deviceId) {
+      const ownUrl = `${SUPABASE_URL}/rest/v1/devices?id=eq.${encodeURIComponent(deviceId)}&or=(user_id.eq.${session.userId},owner_id.eq.${session.userId})&select=id&limit=1`;
+      const ownRes = await fetch(ownUrl, {
+        method: "GET",
+        headers: {
+          apikey: SUPABASE_ANON_KEY,
+          Authorization: `Bearer ${session.accessToken}`,
+        },
+      });
+      if (ownRes.ok) {
+        const rows = await ownRes.json();
+        if (Array.isArray(rows) && rows.length > 0 && rows[0].id) {
+          return deviceId;
+        }
       }
     }
   } catch {
-    // ignore and create or keep local id
+    // ignore and check quota before registering
   }
 
   if (!deviceId) {
-    deviceId =
-      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-        ? crypto.randomUUID()
-        : `ext-${Date.now()}`;
+    deviceId = generateUuidV4();
     await set("cloudDeviceId", deviceId);
+  }
+
+  // Enforce 5-device quota before creating a new extension row on sign-in
+  const quota = await checkDeviceQuota(session.userId, deviceId, session.accessToken);
+  if (!quota.allowed) {
+    await set("lastSyncError", quota.message || "Device limit reached (5/5 active devices).");
+    return deviceId;
   }
 
   try {
@@ -827,115 +937,282 @@ export async function signUpCloudAccount(
 }
 
 export async function signOutCloudAccount(): Promise<void> {
-  await Promise.all([set("cloudAuthSession", null), set("cloudAuthToken", "")]);
+  await Promise.all([
+    set("cloudAuthSession", null),
+    set("cloudAuthToken", ""),
+    set("syncVaultDekB64", ""),
+    set("pendingRemotePolicyConflict", null),
+  ]);
+}
+
+export async function getCachedDekBytes(): Promise<Uint8Array | null> {
+  try {
+    const b64 = await get("syncVaultDekB64");
+    if (!b64) return null;
+    const bytes = decodeBase64(b64);
+    return bytes.length === 32 ? bytes : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
- * Claims a 6-digit Console Pairing PIN (`devices.pairing_token`) generated in the AmniShield Web Admin Console.
+ * Initializes or unlocks the user's zero-knowledge E2EE vault (`public.vault`) using
+ * PBKDF2-HMAC-SHA256 (600,000 iterations) and AES-256-GCM DEK wrapping.
+ */
+export async function initializeOrUnlockVault(
+  passphrase: string,
+): Promise<{ success: boolean; message: string }> {
+  const cleanPass = passphrase.trim();
+  if (cleanPass.length < 8) {
+    return { success: false, message: "Sync passphrase must be at least 8 characters." };
+  }
+  const session = await getValidAuthSession();
+  if (!session?.accessToken || !session.userId) {
+    return { success: false, message: "Sign in to your AmniShield Cloud Account before unlocking the vault." };
+  }
+
+  try {
+    const getRes = await fetch(
+      `${SUPABASE_URL}/rest/v1/vault?user_id=eq.${encodeURIComponent(session.userId)}&select=user_id,kdf_salt,kdf_iterations,wrapped_dek&limit=1`,
+      {
+        method: "GET",
+        headers: {
+          apikey: SUPABASE_ANON_KEY,
+          Authorization: `Bearer ${session.accessToken}`,
+        },
+      },
+    );
+    if (!getRes.ok) {
+      return { success: false, message: `Unable to fetch E2EE vault (HTTP ${getRes.status}).` };
+    }
+    const rows = await getRes.json();
+    let dek: Uint8Array;
+    if (Array.isArray(rows) && rows.length > 0 && rows[0]?.wrapped_dek && rows[0]?.kdf_salt) {
+      const salt = decodeBase64(String(rows[0].kdf_salt));
+      const iterations = Number(rows[0].kdf_iterations) || DEFAULT_KDF_ITERATIONS;
+      const kek = await deriveKek(cleanPass, salt, iterations);
+      dek = await unwrapDek(String(rows[0].wrapped_dek), kek, session.userId);
+    } else {
+      const salt = generateSalt();
+      dek = generateDek();
+      const kek = await deriveKek(cleanPass, salt, DEFAULT_KDF_ITERATIONS);
+      const wrapped = await wrapDek(dek, kek, session.userId);
+      const putRes = await fetch(`${SUPABASE_URL}/rest/v1/vault?on_conflict=user_id`, {
+        method: "POST",
+        headers: {
+          apikey: SUPABASE_ANON_KEY,
+          Authorization: `Bearer ${session.accessToken}`,
+          "Content-Type": "application/json",
+          Prefer: "resolution=merge-duplicates,return=minimal",
+        },
+        body: JSON.stringify([
+          {
+            user_id: session.userId,
+            kdf_salt: encodeBase64(salt),
+            kdf_iterations: DEFAULT_KDF_ITERATIONS,
+            kdf_params: { alg: "PBKDF2-SHA256", iterations: DEFAULT_KDF_ITERATIONS },
+            wrapped_dek: wrapped,
+            updated_at: new Date().toISOString(),
+          },
+        ]),
+      });
+      if (!putRes.ok) {
+        return { success: false, message: `Failed to initialize E2EE vault (HTTP ${putRes.status}).` };
+      }
+    }
+
+    await set("syncVaultDekB64", encodeBase64(dek));
+    return { success: true, message: "Zero-Knowledge E2EE Sync Vault unlocked." };
+  } catch (err: any) {
+    return { success: false, message: err?.message || "Invalid sync passphrase or vault error." };
+  }
+}
+
+/**
+ * Permanently deletes the signed-in user's cloud account and synchronized data via the
+ * `delete-account` Edge Function, then clears all local cloud state.
+ */
+export async function deleteCloudAccount(): Promise<{ success: boolean; message: string }> {
+  const session = await getValidAuthSession();
+  if (!session?.accessToken) {
+    return { success: false, message: "Sign in to delete your cloud account." };
+  }
+  try {
+    const res = await fetch(`${SUPABASE_URL}/functions/v1/delete-account`, {
+      method: "POST",
+      headers: {
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${session.accessToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({}),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { success: false, message: data?.error || `Account deletion failed (${res.status}).` };
+    }
+    await signOutCloudAccount();
+    await unpairConsoleDevice();
+    return { success: true, message: data?.message || "Cloud account permanently deleted." };
+  } catch (err: any) {
+    return { success: false, message: err?.message || "Network error during account deletion." };
+  }
+}
+
+/**
+ * Strict 5-device quota checker.
+ * Requires an authenticated Supabase JWT (anon access to `public.devices` is revoked).
+ */
+export async function checkDeviceQuota(
+  targetUserId: string,
+  currentDeviceId?: string,
+  accessToken?: string,
+): Promise<{ allowed: boolean; activeCount: number; message?: string }> {
+  try {
+    const resolvedToken = accessToken || (await getValidAuthSession())?.accessToken;
+    if (!resolvedToken) {
+      return {
+        allowed: false,
+        activeCount: 0,
+        message: "Sign in to your AmniShield Cloud Account to verify device quota.",
+      };
+    }
+    const url = `${SUPABASE_URL}/rest/v1/devices?or=(user_id.eq.${encodeURIComponent(targetUserId)},owner_id.eq.${encodeURIComponent(targetUserId)})&select=id,device_name,platform,pairing_token`;
+    const res = await fetch(url, {
+      method: "GET",
+      headers: {
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${resolvedToken}`,
+      },
+    });
+
+    if (!res.ok) {
+      return {
+        allowed: false,
+        activeCount: 0,
+        message: `Unable to verify device quota (HTTP ${res.status}).`,
+      };
+    }
+
+    const rows = await res.json();
+    if (!Array.isArray(rows)) {
+      return { allowed: false, activeCount: 0, message: "Invalid quota response from server." };
+    }
+
+    // Active paired devices are those whose pairing handshake completed (pairing_token is null)
+    const activeDevices = rows.filter(
+      (r: any) => r && (r.pairing_token === null || (currentDeviceId && r.id === currentDeviceId)),
+    );
+
+    const isExistingDevice = Boolean(
+      currentDeviceId && activeDevices.some((r: any) => r.id === currentDeviceId),
+    );
+
+    if (isExistingDevice) {
+      return { allowed: true, activeCount: activeDevices.length };
+    }
+
+    if (activeDevices.length >= MAX_PAIRED_DEVICES) {
+      return {
+        allowed: false,
+        activeCount: activeDevices.length,
+        message: `Device limit reached (${activeDevices.length}/${MAX_PAIRED_DEVICES} active devices). Please remove an existing device from the AmniShield Console or App before pairing.`,
+      };
+    }
+
+    return { allowed: true, activeCount: activeDevices.length };
+  } catch (err: any) {
+    return {
+      allowed: false,
+      activeCount: 0,
+      message: err?.message || "Network error while checking 5-device quota.",
+    };
+  }
+}
+
+/**
+ * Claims a 6-digit Console Pairing PIN via the atomic authenticated `claim_pairing_token` RPC.
  */
 export async function claimConsolePairingPin(
   pin: string,
   customDeviceName?: string,
 ): Promise<PairingResult> {
-  const cleanPin = pin.trim();
-  if (cleanPin.length < 4) {
+  const cleanPin = pin.replace(/[^0-9A-Za-z]/g, "").trim();
+  if (cleanPin.length < 6) {
     return { success: false, isManaged: false, message: "Invalid pairing PIN format." };
   }
 
+  const session = await getValidAuthSession();
+  if (!session?.accessToken) {
+    return {
+      success: false,
+      isManaged: false,
+      message: "Sign in to your AmniShield Cloud Account before claiming a pairing PIN.",
+    };
+  }
+
   const deviceName = (customDeviceName || (await get("cloudDeviceName")) || "AmniShield Browser Extension").trim();
+  const currentLocalDeviceId = (await get("cloudDeviceId")) || generateUuidV4();
 
   try {
-    const encodedPin = encodeURIComponent(cleanPin);
-    const url = `${SUPABASE_URL}/rest/v1/devices?pairing_token=eq.${encodedPin}&select=id,owner_id,user_id,device_name,is_managed,policy_payload,pairing_token_expires_at`;
-    const res = await fetch(url, {
-      method: "GET",
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/claim_pairing_token`, {
+      method: "POST",
       headers: {
         apikey: SUPABASE_ANON_KEY,
-        Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
-      },
-    });
-
-    if (!res.ok) {
-      return { success: false, isManaged: false, message: `Server error (${res.status}) while verifying PIN.` };
-    }
-
-    const rows = await res.json();
-    if (!Array.isArray(rows) || rows.length === 0) {
-      return {
-        success: false,
-        isManaged: false,
-        message: `Invalid or expired pairing PIN (${cleanPin}). Generate a new code in the Console.`,
-      };
-    }
-
-    const dev = rows[0];
-    const deviceId = String(dev.id);
-    const ownerId = dev.owner_id || dev.user_id || undefined;
-    const policyPayload =
-      dev.policy_payload && typeof dev.policy_payload === "object"
-        ? (dev.policy_payload as PolicyPayloadV2)
-        : null;
-
-    if (dev.pairing_token_expires_at) {
-      const expiresMs = Date.parse(String(dev.pairing_token_expires_at));
-      if (!Number.isNaN(expiresMs) && Date.now() > expiresMs) {
-        return {
-          success: false,
-          isManaged: false,
-          message: "Pairing PIN has expired. Please generate a new 6-digit code in the Console.",
-        };
-      }
-    }
-
-    const nowIso = new Date().toISOString();
-    const patchRes = await fetch(`${SUPABASE_URL}/rest/v1/devices?id=eq.${deviceId}`, {
-      method: "PATCH",
-      headers: {
-        apikey: SUPABASE_ANON_KEY,
-        Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+        Authorization: `Bearer ${session.accessToken}`,
         "Content-Type": "application/json",
-        Prefer: "return=minimal",
       },
       body: JSON.stringify({
-        device_name: deviceName,
-        label: deviceName,
-        platform: "extension",
-        pairing_token: null,
-        last_heartbeat: nowIso,
-        last_seen: nowIso,
-        is_online: true,
-        is_managed: true,
-        sync_enabled: true,
+        p_pin: cleanPin,
+        p_device_identifier: currentLocalDeviceId,
+        p_device_name: deviceName,
+        p_platform: "extension",
       }),
     });
 
-    if (!patchRes.ok) {
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+      const errMsg = String(data?.message || data?.error || `Server error (${res.status}) while claiming PIN.`);
+      const isLimit = errMsg.includes(ERR_DEVICE_LIMIT_REACHED);
       return {
         success: false,
-        deviceId,
-        ownerId,
         isManaged: false,
-        message: `Failed to claim device record (${patchRes.status}).`,
+        errorCode: isLimit ? ERR_DEVICE_LIMIT_REACHED : undefined,
+        message: errMsg,
       };
     }
 
-    await Promise.all([
-      set("cloudDeviceId", deviceId),
-      set("cloudDeviceName", deviceName),
-      set("isPairedWithConsole", true),
-      set("isConsoleManaged", true),
-    ]);
-
-    if (policyPayload) {
-      await applyPolicyPayload(policyPayload, "MERGE", "device");
+    const row = Array.isArray(data) ? data[0] : data;
+    if (!row || row.success === false || !row.device_id) {
+      const rpcErrMsg = String(row?.message || "Pairing RPC returned an empty device record.");
+      const isLimit = row?.error_code === ERR_DEVICE_LIMIT_REACHED || rpcErrMsg.includes(ERR_DEVICE_LIMIT_REACHED);
+      return {
+        success: false,
+        isManaged: false,
+        errorCode: row?.error_code ? String(row.error_code) : isLimit ? ERR_DEVICE_LIMIT_REACHED : undefined,
+        activeCount: typeof row?.active_count === "number" ? row.active_count : undefined,
+        message: rpcErrMsg,
+      };
     }
 
+    const deviceId = String(row.device_id);
+    const ownerId = row.owner_id ? String(row.owner_id) : session.userId;
+    const isManaged = Boolean(row.is_managed);
+    const policyPayload =
+      row.policy_payload && typeof row.policy_payload === "object"
+        ? (row.policy_payload as PolicyPayloadV2)
+        : null;
+
+    // Do NOT silently overwrite local extension rules or commit final pairing state until conflict resolution completes.
     return {
       success: true,
       deviceId,
       ownerId,
-      isManaged: true,
+      deviceName,
+      isManaged,
       policyPayload,
+      requiresResolution: true,
       message: `Paired with Admin Console as "${deviceName}".`,
     };
   } catch (err: any) {
@@ -947,99 +1224,319 @@ export async function claimConsolePairingPin(
   }
 }
 
+/**
+ * Mode 2 — Extension Hosts Token for Phone/Console to scan.
+ * Generates a server-side CSPRNG 6-digit numeric pairing token (10-minute TTL) via
+ * `create_pairing_session` RPC and renders an inline local SVG/DataURL QR code.
+ */
+export async function generateExtensionPairingSession(): Promise<ExtensionPairingSession> {
+  const [session, deviceNameRaw] = await Promise.all([
+    getValidAuthSession(),
+    get("cloudDeviceName"),
+  ]);
+
+  if (!session?.accessToken) {
+    throw new Error("Sign in to your AmniShield Cloud Account before generating a pairing code.");
+  }
+
+  const deviceName = deviceNameRaw || "AmniShield Browser Extension";
+  const localPayload = await exportLocalPolicyPayload();
+
+  const rpcRes = await fetch(`${SUPABASE_URL}/rest/v1/rpc/create_pairing_session`, {
+    method: "POST",
+    headers: {
+      apikey: SUPABASE_ANON_KEY,
+      Authorization: `Bearer ${session.accessToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      p_device_name: deviceName,
+      p_platform: "extension",
+      p_policy_payload: localPayload,
+    }),
+  });
+
+  const data = await rpcRes.json().catch(() => null);
+  if (!rpcRes.ok) {
+    const errMsg = String(data?.message || data?.error || `Unable to create pairing session (HTTP ${rpcRes.status}).`);
+    throw new Error(errMsg);
+  }
+
+  const row = Array.isArray(data) ? data[0] : data;
+  if (!row || row.success === false) {
+    throw new Error(String(row?.message || "Unable to create pairing session."));
+  }
+  const pin = String(row?.pairing_token || "").trim();
+  const deviceId = String(row?.device_id || "").trim();
+  const expiresAt = row?.expires_at ? Date.parse(String(row.expires_at)) : Date.now() + 10 * 60 * 1000;
+
+  if (!pin || !deviceId) {
+    throw new Error("Pairing session RPC returned an incomplete token.");
+  }
+
+  await set("cloudDeviceId", deviceId);
+
+  const qrUrl = `https://app.amnishield.com/pair?token=${pin}&source=extension`;
+  const [qrSvg, qrDataUrl] = await Promise.all([
+    QRCode.toString(qrUrl, {
+      type: "svg",
+      margin: 1,
+      width: 220,
+      color: {
+        dark: "#0f172a",
+        light: "#ffffff",
+      },
+    }),
+    QRCode.toDataURL(qrUrl, {
+      margin: 1,
+      width: 220,
+      color: {
+        dark: "#0f172a",
+        light: "#ffffff",
+      },
+    }),
+  ]);
+
+  return { pin, qrSvg, qrDataUrl, qrUrl, deviceId, expiresAt };
+}
+
+/**
+ * Polls for the Android App or Web Console to claim the Extension-hosted pairing token.
+ * Requires an authenticated session JWT.
+ */
+export async function pollExtensionPairingStatus(
+  deviceId: string,
+  signal?: AbortSignal,
+): Promise<PairingResult> {
+  const checkUrl = `${SUPABASE_URL}/rest/v1/devices?id=eq.${encodeURIComponent(deviceId)}&select=id,owner_id,user_id,device_name,is_managed,policy_payload,pairing_token,pairing_expires_at`;
+  const deadline = Date.now() + 10 * 60 * 1000;
+
+  while (!signal?.aborted && Date.now() < deadline) {
+    try {
+      const session = await getValidAuthSession();
+      if (!session?.accessToken) {
+        return {
+          success: false,
+          isManaged: false,
+          message: "Authentication session expired while waiting for pairing.",
+        };
+      }
+      const res = await fetch(checkUrl, {
+        method: "GET",
+        headers: {
+          apikey: SUPABASE_ANON_KEY,
+          Authorization: `Bearer ${session.accessToken}`,
+        },
+        signal,
+      });
+
+      if (res.ok) {
+        const rows = await res.json();
+        if (Array.isArray(rows) && rows.length > 0) {
+          const dev = rows[0];
+          if (dev.pairing_token === null) {
+            const ownerId = dev.owner_id || dev.user_id ? String(dev.owner_id || dev.user_id) : undefined;
+            return {
+              success: true,
+              deviceId,
+              ownerId,
+              deviceName: dev.device_name ? String(dev.device_name) : undefined,
+              isManaged: Boolean(dev.is_managed),
+              policyPayload: dev.policy_payload as PolicyPayloadV2 | null,
+              requiresResolution: true,
+              message: "Paired successfully with Phone/Console.",
+            };
+          }
+
+          if (dev.pairing_expires_at) {
+            const expMs = Date.parse(String(dev.pairing_expires_at));
+            if (!Number.isNaN(expMs) && Date.now() > expMs) {
+              return {
+                success: false,
+                isManaged: false,
+                message: "Pairing session expired. Generate a new PIN.",
+              };
+            }
+          }
+        }
+      }
+    } catch {
+      if (signal?.aborted) break;
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+  }
+
+  return {
+    success: false,
+    isManaged: false,
+    message: Date.now() >= deadline ? "Pairing session timed out." : "Pairing cancelled.",
+  };
+}
+
+export interface PairingCommitMeta {
+  deviceId?: string;
+  ownerId?: string;
+  deviceName?: string;
+}
+
+async function commitPairingMetadata(isManaged: boolean, meta?: PairingCommitMeta): Promise<void> {
+  const ops: Promise<unknown>[] = [
+    set("isPairedWithConsole", true),
+    set("isConsoleManaged", isManaged),
+  ];
+  if (meta?.deviceId) ops.push(set("cloudDeviceId", meta.deviceId));
+  if (meta?.ownerId) ops.push(set("pairedOwnerId", meta.ownerId));
+  if (meta?.deviceName) ops.push(set("cloudDeviceName", meta.deviceName));
+  await Promise.all(ops);
+}
+
+/**
+ * Conflict Resolution Choice 1: Apply Remote Rules (From Phone / Console).
+ */
+export async function resolvePairingConflictApplyRemote(
+  payload: PolicyPayloadV2,
+  isManaged: boolean = false,
+  meta?: PairingCommitMeta,
+): Promise<SyncSummary> {
+  const settings = await get("settings");
+  settings.accountMode = isManaged ? "console_managed" : "cloud_sync";
+  settings.personalCloudSyncEnabled = true;
+  settings.syncRulesEnabled = true;
+  await Promise.all([set("settings", settings), commitPairingMetadata(isManaged, meta)]);
+  return await applyPolicyPayload(payload, "FORCE_REPLACE", "device");
+}
+
+/**
+ * Conflict Resolution Choice 2: Keep Extension Rules & Sync to Cloud.
+ */
+export async function resolvePairingConflictKeepExtension(
+  isManaged: boolean = false,
+  meta?: PairingCommitMeta,
+): Promise<{ success: boolean; message: string }> {
+  const settings = await get("settings");
+  settings.accountMode = isManaged ? "console_managed" : "cloud_sync";
+  settings.personalCloudSyncEnabled = true;
+  settings.syncRulesEnabled = true;
+  await Promise.all([set("settings", settings), commitPairingMetadata(isManaged, meta)]);
+  return await pushLocalPolicyToCloud();
+}
+
 export async function unpairConsoleDevice(): Promise<void> {
   await Promise.all([
     set("isPairedWithConsole", false),
     set("isConsoleManaged", false),
     set("cloudDeviceId", ""),
+    set("pairedOwnerId", ""),
   ]);
 }
 
 /**
- * Fetches the raw PolicyPayload v2 from Supabase (via paired device ID, signed-in user's devices, or sync_records).
+ * Fetches the raw PolicyPayload v2 from Supabase (requires authenticated JWT; anon access is disabled).
  */
 export async function fetchRemotePolicyPayload(): Promise<{
   payload: PolicyPayloadV2 | null;
   source: SyncSummary["source"];
   error?: string;
 }> {
-  const [session, deviceId, isPaired] = await Promise.all([
+  const [settings, session, deviceId, isPaired] = await Promise.all([
+    get("settings"),
     getValidAuthSession(),
     get("cloudDeviceId"),
     get("isPairedWithConsole"),
   ]);
 
-  const bearer = session?.accessToken || SUPABASE_ANON_KEY;
-  const headers: Record<string, string> = {
-    apikey: SUPABASE_ANON_KEY,
-    Authorization: `Bearer ${bearer}`,
-  };
+  if ((settings.accountMode ?? "standalone") === "standalone" && !isPaired && !session) {
+    return {
+      payload: null,
+      source: "none",
+      error: "Device is in Standalone Mode. Cloud sync is disabled.",
+    };
+  }
 
   try {
-    // 1. Direct Device ID fetch (Console Paired or Registered Extension Device)
-    if (deviceId) {
-      const res = await fetch(
-        `${SUPABASE_URL}/rest/v1/devices?id=eq.${encodeURIComponent(deviceId)}&select=id,device_name,is_managed,policy_payload`,
-        { method: "GET", headers },
-      );
-      if (res.ok) {
-        const rows = await res.json();
-        if (Array.isArray(rows) && rows.length > 0) {
-          const dev = rows[0];
-          if (typeof dev.is_managed === "boolean") {
-            await set("isConsoleManaged", dev.is_managed);
+    if (session?.accessToken) {
+      const headers: Record<string, string> = {
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${session.accessToken}`,
+      };
+
+      // 1. Prefer E2EE `sync_records` (`policy_v2`) when vault DEK is unlocked
+      const dek = await getCachedDekBytes();
+      if (dek && session.userId) {
+        const syncRes = await fetch(
+          `${SUPABASE_URL}/rest/v1/sync_records?user_id=eq.${encodeURIComponent(session.userId)}&namespace=eq.policy_v2&record_key=in.(default,master)&deleted=is.false&order=updated_at.desc&limit=5&select=record_key,ciphertext`,
+          { method: "GET", headers },
+        );
+        if (syncRes.ok) {
+          const syncRows = await syncRes.json();
+          if (Array.isArray(syncRows)) {
+            for (const row of syncRows) {
+              const rawCipher = typeof row?.ciphertext === "string" ? row.ciphertext.trim() : "";
+              const recordKey = typeof row?.record_key === "string" ? row.record_key.trim() : "";
+              if (!recordKey || !isEncryptedEnvelope(rawCipher)) continue;
+              try {
+                const decrypted = await decryptRecord(rawCipher, dek, session.userId, recordKey);
+                const parsed = JSON.parse(decrypted) as PolicyPayloadV2;
+                if (parsed && typeof parsed === "object") {
+                  return { payload: parsed, source: "account" };
+                }
+              } catch {
+                // Skip records encrypted with an incompatible key or corrupted envelope
+              }
+            }
           }
-          // Send heartbeat asynchronously
-          void sendDeviceHeartbeat(deviceId, bearer);
-          if (dev.policy_payload && typeof dev.policy_payload === "object") {
-            return { payload: dev.policy_payload as PolicyPayloadV2, source: "device" };
+        }
+      }
+
+      // 2. Direct Device ID fetch (Console Paired or Registered Extension Device)
+      if (deviceId) {
+        const res = await fetch(
+          `${SUPABASE_URL}/rest/v1/devices?id=eq.${encodeURIComponent(deviceId)}&select=id,owner_id,user_id,device_name,is_managed,policy_payload`,
+          { method: "GET", headers },
+        );
+        if (res.ok) {
+          const rows = await res.json();
+          if (Array.isArray(rows) && rows.length > 0) {
+            const dev = rows[0];
+            if (typeof dev.is_managed === "boolean") {
+              await set("isConsoleManaged", dev.is_managed);
+            }
+            const remoteOwner = dev.owner_id || dev.user_id;
+            if (remoteOwner) {
+              await set("pairedOwnerId", String(remoteOwner));
+            }
+            void sendDeviceHeartbeat(deviceId, session.accessToken);
+            if (dev.policy_payload && typeof dev.policy_payload === "object") {
+              return { payload: dev.policy_payload as PolicyPayloadV2, source: "device" };
+            }
+          }
+        }
+      }
+
+      // 3. Signed-in Account Devices fallback
+      if (session.userId) {
+        const devUrl = `${SUPABASE_URL}/rest/v1/devices?or=(user_id.eq.${encodeURIComponent(session.userId)},owner_id.eq.${encodeURIComponent(session.userId)})&select=id,device_name,platform,is_managed,policy_payload&order=last_heartbeat.desc.nullslast`;
+        const devRes = await fetch(devUrl, { method: "GET", headers });
+        if (devRes.ok) {
+          const rows = await devRes.json();
+          if (Array.isArray(rows) && rows.length > 0) {
+            const extRow =
+              rows.find((r: any) => r.platform === "extension" && r.policy_payload) ||
+              rows.find((r: any) => r.policy_payload && Object.keys(r.policy_payload).length > 0) ||
+              rows[0];
+            if (extRow?.id && !deviceId) {
+              await set("cloudDeviceId", String(extRow.id));
+            }
+            if (extRow?.policy_payload && typeof extRow.policy_payload === "object") {
+              return { payload: extRow.policy_payload as PolicyPayloadV2, source: "account" };
+            }
           }
         }
       }
     }
 
-    // 2. Signed-in Account Devices or `sync_records`
-    if (session?.userId) {
-      const devUrl = `${SUPABASE_URL}/rest/v1/devices?or=(user_id.eq.${session.userId},owner_id.eq.${session.userId})&select=id,device_name,platform,is_managed,policy_payload&order=last_heartbeat.desc.nullslast`;
-      const devRes = await fetch(devUrl, { method: "GET", headers });
-      if (devRes.ok) {
-        const rows = await devRes.json();
-        if (Array.isArray(rows) && rows.length > 0) {
-          // Prefer extension device or any device with a non-empty policy_payload
-          const extRow =
-            rows.find((r: any) => r.platform === "extension" && r.policy_payload) ||
-            rows.find((r: any) => r.policy_payload && Object.keys(r.policy_payload).length > 0) ||
-            rows[0];
-          if (extRow?.id && !deviceId) {
-            await set("cloudDeviceId", String(extRow.id));
-          }
-          if (extRow?.policy_payload && typeof extRow.policy_payload === "object") {
-            return { payload: extRow.policy_payload as PolicyPayloadV2, source: "account" };
-          }
-        }
-      }
-
-      // Check `sync_records` namespace = "policy_v2"
-      const syncRes = await fetch(
-        `${SUPABASE_URL}/rest/v1/sync_records?user_id=eq.${session.userId}&namespace=eq.policy_v2&deleted=is.false&order=updated_at.desc&limit=1&select=ciphertext`,
-        { method: "GET", headers },
-      );
-      if (syncRes.ok) {
-        const syncRows = await syncRes.json();
-        if (Array.isArray(syncRows) && syncRows.length > 0 && syncRows[0].ciphertext) {
-          try {
-            const raw = String(syncRows[0].ciphertext);
-            const jsonStr = raw.trim().startsWith("{") ? raw : atob(raw);
-            const parsed = JSON.parse(jsonStr) as PolicyPayloadV2;
-            return { payload: parsed, source: "account" };
-          } catch {
-            // ignore malformed record
-          }
-        }
-      }
-    }
-
-    // 3. Fallback to cachedPolicyPayload if paired/logged-in so user can still re-apply cached policy
+    // 4. Offline resilience fallback to cachedPolicyPayload (MERGE only; FORCE_REPLACE rejects cache source)
     if (isPaired || session?.userId) {
       const cached = await get("cachedPolicyPayload");
       if (cached) {
@@ -1065,6 +1562,7 @@ export async function fetchRemotePolicyPayload(): Promise<{
 }
 
 async function sendDeviceHeartbeat(deviceId: string, bearer: string): Promise<void> {
+  if (!bearer || !deviceId) return;
   try {
     const nowIso = new Date().toISOString();
     await fetch(`${SUPABASE_URL}/rest/v1/devices?id=eq.${encodeURIComponent(deviceId)}`, {
@@ -1089,10 +1587,11 @@ async function sendDeviceHeartbeat(deviceId: string, bearer: string): Promise<vo
 
 /**
  * Pulls the latest PolicyPayload v2 from Supabase and applies it with the chosen ApplyMode ("MERGE" or "FORCE_REPLACE").
+ * Offline FORCE_REPLACE fails closed so stale cached payloads never overwrite local rules.
  */
 export async function pullAndApplyCloudPolicy(mode: ApplyMode = "MERGE"): Promise<SyncSummary> {
   const { payload, source, error } = await fetchRemotePolicyPayload();
-  if (!payload) {
+  if (!payload || (mode === "FORCE_REPLACE" && source === "cache")) {
     return {
       success: false,
       mode,
@@ -1106,7 +1605,10 @@ export async function pullAndApplyCloudPolicy(mode: ApplyMode = "MERGE"): Promis
       strictMode: false,
       reelBlockerEnabled: false,
       timestamp: Date.now(),
-      message: error || "Unable to fetch remote policy from AmniShield Cloud.",
+      message:
+        mode === "FORCE_REPLACE" && source === "cache"
+          ? "Cannot force-apply remote rules while offline or when remote policy is unavailable."
+          : error || "Unable to fetch remote policy from AmniShield Cloud.",
     };
   }
 
@@ -1114,49 +1616,82 @@ export async function pullAndApplyCloudPolicy(mode: ApplyMode = "MERGE"): Promis
 }
 
 /**
- * Backward-compatible helper used by background polling (`guardianSync.ts`).
+ * Background polling sync helper (`guardianSync.ts`).
+ * Honors `payload.apply_mode`: if a remote payload requests `FORCE_REPLACE` during automatic
+ * background sync, captures a pre-sync snapshot and records `pendingRemotePolicyConflict` for
+ * explicit user confirmation rather than silently overwriting local rules.
  */
-export async function pullCloudPolicy(mode: ApplyMode = "MERGE"): Promise<PolicyPayloadV2 | null> {
-  const settings = await get("settings");
-  if (settings.personalCloudSyncEnabled === false && settings.syncAppUsageEnabled === false) {
+export async function pullCloudPolicy(mode?: ApplyMode): Promise<PolicyPayloadV2 | null> {
+  const [settings, session, isPaired] = await Promise.all([
+    get("settings"),
+    get("cloudAuthSession"),
+    get("isPairedWithConsole"),
+  ]);
+
+  if ((settings.accountMode ?? "standalone") === "standalone" && !isPaired && !session) {
+    return null;
+  }
+
+  if (settings.personalCloudSyncEnabled === false && settings.syncAppUsageEnabled === false && !isPaired) {
     return null;
   }
 
   const { payload, source } = await fetchRemotePolicyPayload();
   if (!payload) return null;
 
-  await applyPolicyPayload(payload, mode, source);
+  const requestedRemoteMode = payload.apply_mode;
+  if (!mode && requestedRemoteMode === "FORCE_REPLACE" && source !== "cache") {
+    await savePreSyncRuleSnapshot();
+    await set("pendingRemotePolicyConflict", { payload, receivedAt: Date.now() });
+    return payload;
+  }
+
+  const effectiveMode: ApplyMode = mode ?? "MERGE";
+  if (effectiveMode === "FORCE_REPLACE" && source === "cache") {
+    return null;
+  }
+
+  await applyPolicyPayload(payload, effectiveMode, source);
   return payload;
 }
 
 /**
- * Pushes the user's current local rules, schedules, domains, keywords, and categories to Supabase (`devices.policy_payload`).
+ * Pushes the user's current local rules, schedules, domains, keywords, and categories to Supabase.
+ * Requires an authenticated Supabase JWT and encrypts `sync_records` via AES-256-GCM (never cleartext).
  */
 export async function pushLocalPolicyToCloud(): Promise<{
   success: boolean;
   message: string;
   payload?: PolicyPayloadV2;
 }> {
-  const [session, existingDeviceId, deviceName] = await Promise.all([
+  const [settings, session, existingDeviceId, deviceName, isPaired] = await Promise.all([
+    get("settings"),
     getValidAuthSession(),
     get("cloudDeviceId"),
     get("cloudDeviceName"),
+    get("isPairedWithConsole"),
   ]);
 
-  let deviceId = existingDeviceId;
-  if (!deviceId && session) {
-    deviceId = await ensureExtensionDeviceForSession(session);
-  }
-
-  if (!deviceId && !session) {
+  if ((settings.accountMode ?? "standalone") === "standalone" && !isPaired && !session) {
     return {
       success: false,
-      message: "Sign in to your AmniShield Cloud Account or pair with a Console PIN before pushing rules.",
+      message: "Device is in Standalone Mode. Cloud sync is disabled.",
     };
   }
 
+  if (!session?.accessToken) {
+    return {
+      success: false,
+      message: "Sign in to your AmniShield Cloud Account before pushing rules to the cloud.",
+    };
+  }
+
+  let deviceId = existingDeviceId;
+  if (!deviceId) {
+    deviceId = await ensureExtensionDeviceForSession(session);
+  }
+
   const payload = await exportLocalPolicyPayload();
-  const bearer = session?.accessToken || SUPABASE_ANON_KEY;
   const nowIso = new Date().toISOString();
 
   try {
@@ -1165,7 +1700,7 @@ export async function pushLocalPolicyToCloud(): Promise<{
         method: "PATCH",
         headers: {
           apikey: SUPABASE_ANON_KEY,
-          Authorization: `Bearer ${bearer}`,
+          Authorization: `Bearer ${session.accessToken}`,
           "Content-Type": "application/json",
           Prefer: "return=minimal",
         },
@@ -1185,7 +1720,15 @@ export async function pushLocalPolicyToCloud(): Promise<{
       }
     }
 
-    if (session?.userId) {
+    // Strictly require client-side AES-256-GCM E2EE before writing to public.sync_records
+    const dek = await getCachedDekBytes();
+    if (session.userId && dek) {
+      const encryptedEnvelope = await encryptRecord(
+        JSON.stringify(payload),
+        dek,
+        session.userId,
+        "default",
+      );
       await fetch(`${SUPABASE_URL}/rest/v1/sync_records?on_conflict=user_id,namespace,record_key`, {
         method: "POST",
         headers: {
@@ -1200,7 +1743,7 @@ export async function pushLocalPolicyToCloud(): Promise<{
             namespace: "policy_v2",
             record_key: "default",
             device_id: deviceId || "extension",
-            ciphertext: JSON.stringify(payload),
+            ciphertext: encryptedEnvelope,
             version: Date.now(),
             deleted: false,
           },
@@ -1241,18 +1784,22 @@ export async function pushCloudDomains(domains: string[]): Promise<boolean> {
  */
 export async function getCloudSyncStatus(): Promise<CloudSyncStatus> {
   const [
+    settings,
     session,
     deviceId,
     deviceName,
+    pairedOwnerId,
     isPaired,
     isManaged,
     lastSyncedAt,
     syncError,
     preSyncSnapshot,
   ] = await Promise.all([
+    get("settings"),
     get("cloudAuthSession"),
     get("cloudDeviceId"),
     get("cloudDeviceName"),
+    get("pairedOwnerId"),
     get("isPairedWithConsole"),
     get("isConsoleManaged"),
     get("lastPolicySyncTimestamp"),
@@ -1263,7 +1810,7 @@ export async function getCloudSyncStatus(): Promise<CloudSyncStatus> {
   const isLoggedIn = Boolean(session?.accessToken);
   const mode: CloudSyncStatus["mode"] = isPaired || isManaged
     ? "console_managed"
-    : isLoggedIn
+    : ((settings.accountMode === "cloud_sync" || settings.personalCloudSyncEnabled) && isLoggedIn)
     ? "personal_cloud"
     : "standalone";
 
@@ -1274,6 +1821,7 @@ export async function getCloudSyncStatus(): Promise<CloudSyncStatus> {
     isConsoleManaged: Boolean(isManaged),
     userEmail: session?.email,
     userId: session?.userId,
+    ownerId: session?.userId || pairedOwnerId || undefined,
     deviceId: deviceId || undefined,
     deviceName: deviceName || "AmniShield Browser Extension",
     lastSyncedAt: lastSyncedAt || undefined,

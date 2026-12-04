@@ -8,17 +8,30 @@ import { domainMatches } from "./url";
 //   *.youtube.com          subdomain wildcard
 //   youtube                a word in the domain
 //   r:shorts|reels         raw regex against the url
+const MAX_REGEX_PATTERN_LENGTH = 256;
+const MAX_URL_MATCH_LENGTH = 2048;
+// Reject nested quantifiers such as `(a+)+`, `(.*)*`, `([a-z]+){2,}` and backreferences `\1` that cause catastrophic ReDoS
+const UNSAFE_REDOS_PATTERN = /(\+|\*|\{[0-9,]+\})\??\)\s*(\+|\*|\{[0-9,]+\})|\\[1-9]/;
+
+export function isSafeUserRegex(expr: string): boolean {
+  if (!expr || expr.length > MAX_REGEX_PATTERN_LENGTH) return false;
+  if (UNSAFE_REDOS_PATTERN.test(expr)) return false;
+  return true;
+}
+
 export function matchKeyword(loc: SiteLocation, rawPattern: string): boolean {
   const pattern = rawPattern.trim();
   if (!pattern) return false;
 
   const domain = loc.domain.toLowerCase();
   const path = loc.path.toLowerCase() || "/";
-  const full = `${domain}${path}`;
+  const full = `${domain}${path}`.slice(0, MAX_URL_MATCH_LENGTH);
 
   if (pattern.startsWith("r:")) {
+    const expr = pattern.slice(2);
+    if (!isSafeUserRegex(expr)) return false;
     try {
-      return new RegExp(pattern.slice(2), "i").test(full);
+      return new RegExp(expr, "i").test(full);
     } catch {
       return false;
     }

@@ -397,11 +397,318 @@ await (async () => {
   assert.strictEqual(restored, true, "Should restore pre-sync snapshot");
   assert.deepStrictEqual((await get("blockedDomains")).sort(), ["local-only.com", "remote.com"]);
 
-  // Export canonical PolicyPayload v2
+  // Export canonical PolicyPayload v2 with Master PIN
+  await set("settings", { ...(await get("settings")), password: "v2$testsalt$testhash" });
   const exported = await exportLocalPolicyPayload();
   assert.strictEqual(exported.schema_version, 2);
   assert.ok(exported.blocked_domains?.includes("remote.com"));
   assert.ok(exported.blocked_keywords?.includes("remote-kw"));
+  assert.strictEqual(exported.masterPinEnabled, true);
+  assert.strictEqual(exported.masterPinHash, "v2$testsalt$testhash");
+
+  // Test Standalone Network Gate
+  const {
+    fetchRemotePolicyPayload,
+    pushLocalPolicyToCloud,
+    pullCloudPolicy: testPullCloudPolicy,
+    getCloudSyncStatus,
+    checkDeviceQuota,
+    generateExtensionPairingSession,
+    resolvePairingConflictApplyRemote,
+    resolvePairingConflictKeepExtension,
+    MAX_PAIRED_DEVICES,
+    ERR_DEVICE_LIMIT_REACHED,
+  } = await import("../src/lib/cloudSync");
+  const { verifyPassword, hashPassword } = await import("../src/lib/password");
+
+  await set("settings", { ...(await get("settings")), accountMode: "standalone" });
+  await set("isPairedWithConsole", false);
+  await set("cloudAuthSession", null);
+
+  const standaloneFetch = await fetchRemotePolicyPayload();
+  assert.strictEqual(standaloneFetch.payload, null);
+  assert.ok(standaloneFetch.error?.includes("Standalone Mode"));
+
+  const standalonePush = await pushLocalPolicyToCloud();
+  assert.strictEqual(standalonePush.success, false);
+  assert.ok(standalonePush.message?.includes("Standalone Mode"));
+
+  const standalonePull = await testPullCloudPolicy();
+  assert.strictEqual(standalonePull, null);
+
+  const status = await getCloudSyncStatus();
+  assert.strictEqual(status.mode, "standalone");
+
+  // -------------------------------------------------------------
+  // Milestone 0.4.0 Step 2 Tests: Quota Gate, QR Session & Conflict Resolution
+  // -------------------------------------------------------------
+  console.log("Testing Milestone 0.4.0 Step 2 — 5-Device Quota Gate, QR Session & Conflict Resolution...");
+
+  // 1. Password Verification (v3 PBKDF2 600k OWASP standard, legacy v3/v2 compatibility, and plaintext rejection)
+  const hashedPass = await hashPassword("123456");
+  assert.ok(hashedPass.startsWith("v3$600000$"), "hashPassword must emit v3$600000$ OWASP PBKDF2 format");
+  assert.strictEqual(await verifyPassword("123456", hashedPass), true);
+  assert.strictEqual(await verifyPassword("wrong", hashedPass), false);
+  assert.strictEqual(await verifyPassword("plaintext123", "plaintext123"), false, "Plaintext stored secrets must be rejected");
+  assert.strictEqual(await verifyPassword("123456", "v3$0$AAAA$AAAA"), false, "Zero-iteration v3 hash must be rejected");
+  assert.strictEqual(await verifyPassword("123456", "v3$10000$$"), false, "Empty salt/hash must be rejected");
+  // Verify legacy v2 hex hash remains supported
+  const { hashWithSalt } = await import("../src/lib/password");
+  const legacyHash = `v2$legacysalt$${await hashWithSalt("4321", "legacysalt")}`;
+  assert.strictEqual(await verifyPassword("4321", legacyHash), true);
+
+  // 1b. normalizeScheduleDays explicit zero-based vs one-based indexing (prevents Mon-Fri / Sun-Thu collision)
+  assert.deepStrictEqual(
+    normalizeScheduleDays([1, 2, 3, 4, 5], "zero-based").sort(),
+    [1, 2, 3, 4, 5],
+    "Explicit zero-based Mon-Fri [1..5] must stay JS Mon-Fri [1..5]",
+  );
+  assert.deepStrictEqual(
+    normalizeScheduleDays([1, 2, 3, 4, 5], "one-based").sort(),
+    [0, 1, 2, 3, 4],
+    "Canonical one-based Sun-Thu [1..5] must map to JS Sun-Thu [0..4]",
+  );
+
+  // 1c. ECDSA License Verification must NEVER be bypassed by unauthenticated guardianIsPremium flag
+  const { isPremium } = await import("../src/lib/license");
+  await set("guardianIsPremium", true);
+  await set("licenseKey", "");
+  assert.strictEqual(await isPremium(), false, "guardianIsPremium=true without valid ECDSA key must NOT grant Pro");
+
+  // 1d. Cross-platform Zero-Knowledge E2EE Engine (syncCrypto.ts)
+  const {
+    generateSalt,
+    generateDek,
+    deriveKek,
+    wrapDek,
+    unwrapDek,
+    encryptRecord,
+    decryptRecord,
+    isEncryptedEnvelope,
+    MIN_KDF_ITERATIONS,
+  } = await import("../src/lib/syncCrypto");
+  const salt = generateSalt();
+  const dek = generateDek();
+  const kek = await deriveKek("amni-e2ee-test-passphrase", salt, MIN_KDF_ITERATIONS);
+  const wrappedDek = await wrapDek(dek, kek, "user-42");
+  assert.strictEqual(isEncryptedEnvelope(wrappedDek), true);
+  const unwrappedDek = await unwrapDek(wrappedDek, kek, "user-42");
+  assert.deepStrictEqual(Array.from(unwrappedDek), Array.from(dek));
+
+  let wrongAadRejected = false;
+  try {
+    await unwrapDek(wrappedDek, kek, "user-other");
+  } catch {
+    wrongAadRejected = true;
+  }
+  assert.strictEqual(wrongAadRejected, true, "unwrapDek must reject mismatched userId AAD");
+
+  const sampleRecord = JSON.stringify({ schema_version: 2, blocked_domains: ["secret.example"] });
+  const encryptedRec = await encryptRecord(sampleRecord, dek, "user-42", "default");
+  assert.strictEqual(isEncryptedEnvelope(encryptedRec), true);
+  assert.strictEqual(encryptedRec.includes("secret.example"), false, "Ciphertext must not leak plaintext");
+  assert.strictEqual(await decryptRecord(encryptedRec, dek, "user-42", "default"), sampleRecord);
+
+  // 2. Conflict Resolution: Apply Remote Rules (Option 1) + remote-apply loop guard + v2.1 round-trip
+  const remotePolicyWithPin: import("../src/lib/types").PolicyPayloadV2 = {
+    schema_version: 2,
+    schema_minor: 1,
+    payload_version: "2.1",
+    blocked_domains: ["remotedomain.org"],
+    blocked_keywords: ["remotekeyword"],
+    unified_rules: [{ id: "u1", name: "Android Unified Rule" }],
+    always_on_shields: { reels: { enabled: true } },
+    screen_time_limits: [{ id: "st1", packageName: "com.example", limitMinutes: 30 }],
+    global_daily_limit_minutes: 90,
+    reel_blocker: { enabled: true, daily_limit_minutes: 15 },
+    masterPinEnabled: true,
+    masterPinHash: hashedPass,
+  };
+  const applyRes = await resolvePairingConflictApplyRemote(remotePolicyWithPin, false, {
+    deviceId: "11111111-1111-4111-8111-111111111111",
+    ownerId: "user-quota-123",
+  });
+  assert.strictEqual(applyRes.success, true);
+  const updatedSettingsAfterRemote = await get("settings");
+  assert.strictEqual(updatedSettingsAfterRemote.password, hashedPass);
+  assert.deepStrictEqual(await get("blockedDomains"), ["remotedomain.org"]);
+  assert.ok((await get("lastRemoteApplyTimestamp")) > 0, "applyPolicyPayload must record lastRemoteApplyTimestamp");
+  const roundTripped = await exportLocalPolicyPayload();
+  assert.strictEqual(roundTripped.schema_version, 2);
+  assert.strictEqual(roundTripped.payload_version, "2.1");
+  assert.strictEqual(roundTripped.global_daily_limit_minutes, 90, "Global daily limit must stay separate from reel limit");
+  assert.strictEqual(roundTripped.reel_blocker?.daily_limit_minutes, 15);
+  assert.strictEqual(roundTripped.daily_limit_minutes, undefined, "Deprecated conflated daily_limit_minutes must not be emitted");
+  assert.strictEqual(roundTripped.unified_rules?.length, 1);
+
+  // 3. Conflict Resolution: Keep Extension Rules (Option 2) + Authenticated Pairing RPCs + 5-Device Quota Gate
+  assert.strictEqual(MAX_PAIRED_DEVICES, 5);
+  assert.strictEqual(ERR_DEVICE_LIMIT_REACHED, "ERR_DEVICE_LIMIT_REACHED");
+
+  // Seed an authenticated session (anon access to devices & RPCs is forbidden)
+  await set("cloudAuthSession", {
+    accessToken: "mock-jwt-token",
+    refreshToken: "mock-refresh-token",
+    userId: "user-quota-123",
+    email: "tester@amnishield.com",
+    expiresAt: Date.now() + 3600_000,
+  });
+
+  // Mock fetch to simulate Supabase REST & RPC endpoints cleanly without mutating live DB
+  const originalFetch = globalThis.fetch;
+  let lastSyncRecordCiphertext = "";
+  try {
+    const mockDevicesList = [
+      { id: "dev-1", platform: "android", pairing_token: null },
+      { id: "dev-2", platform: "extension", pairing_token: null },
+      { id: "dev-3", platform: "windows", pairing_token: null },
+      { id: "dev-4", platform: "android", pairing_token: null },
+      { id: "dev-5", platform: "extension", pairing_token: null },
+    ];
+
+    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const urlStr = String(input);
+      const method = (init?.method || "GET").toUpperCase();
+      const authHeader = (init?.headers as Record<string, string> | undefined)?.Authorization || "";
+      if (urlStr.includes("/rest/v1/rpc/create_pairing_session")) {
+        assert.strictEqual(authHeader, "Bearer mock-jwt-token", "create_pairing_session must use user JWT");
+        return new Response(
+          JSON.stringify([
+            {
+              device_id: "22222222-2222-4222-8222-222222222222",
+              pairing_token: "654321",
+              expires_at: new Date(Date.now() + 600_000).toISOString(),
+            },
+          ]),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (urlStr.includes("/rest/v1/rpc/claim_pairing_token")) {
+        assert.strictEqual(authHeader, "Bearer mock-jwt-token", "claim_pairing_token must use user JWT");
+        return new Response(
+          JSON.stringify([
+            {
+              device_id: "33333333-3333-4333-8333-333333333333",
+              owner_id: "user-quota-123",
+              is_managed: false,
+              policy_payload: { schema_version: 2, apply_mode: "FORCE_REPLACE", blocked_domains: ["console-enforced.com"] },
+            },
+          ]),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (urlStr.includes("/rest/v1/sync_records") && method === "POST") {
+        const parsed = JSON.parse(String(init?.body || "[]"));
+        lastSyncRecordCiphertext = parsed[0]?.ciphertext || "";
+        return new Response(null, { status: 201 });
+      }
+      if (urlStr.includes("/rest/v1/devices")) {
+        assert.strictEqual(authHeader, "Bearer mock-jwt-token", "devices queries must never use anon key bearer");
+        if (method === "GET") {
+          if (urlStr.includes("apply-mode-force-dev")) {
+            return new Response(
+              JSON.stringify([
+                {
+                  id: "apply-mode-force-dev",
+                  owner_id: "user-quota-123",
+                  is_managed: true,
+                  policy_payload: {
+                    schema_version: 2,
+                    apply_mode: "FORCE_REPLACE",
+                    blocked_domains: ["forced-by-remote.com"],
+                  },
+                },
+              ]),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            );
+          }
+          if (urlStr.includes("user-under-limit")) {
+            return new Response(JSON.stringify([mockDevicesList[0]]), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            });
+          }
+          return new Response(JSON.stringify(mockDevicesList), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response(null, { status: 204 });
+      }
+      return originalFetch(input, init);
+    };
+
+    // Unlock DEK and verify pushLocalPolicyToCloud writes AES-GCM ciphertext ("v1:...") to sync_records
+    const { encodeBase64 } = await import("../src/lib/syncCrypto");
+    await set("syncVaultDekB64", encodeBase64(dek));
+    const keepRes = await resolvePairingConflictKeepExtension(false, {
+      deviceId: "11111111-1111-4111-8111-111111111111",
+    });
+    assert.strictEqual(keepRes.success, true);
+    assert.strictEqual(
+      isEncryptedEnvelope(lastSyncRecordCiphertext),
+      true,
+      "sync_records upload MUST be encrypted v1 AES-256-GCM envelope",
+    );
+
+    // Mode 2 pairing session via RPC
+    const session = await generateExtensionPairingSession();
+    assert.strictEqual(session.pin, "654321");
+    assert.strictEqual(session.deviceId, "22222222-2222-4222-8222-222222222222");
+    assert.ok(session.qrUrl.includes(`token=${session.pin}`));
+    assert.ok(session.qrUrl.includes("source=extension"));
+    assert.ok(session.qrSvg.includes("<svg"), "QR code must be an inline local SVG");
+    assert.ok(session.qrDataUrl.startsWith("data:image/png;base64,"), "QR DataURL must be local PNG data URL");
+
+    // Mode 1 claim pairing PIN via RPC
+    const { claimConsolePairingPin, pullAndApplyCloudPolicy } = await import("../src/lib/cloudSync");
+    const claimRes = await claimConsolePairingPin("654321", "My Browser");
+    assert.strictEqual(claimRes.success, true);
+    assert.strictEqual(claimRes.deviceId, "33333333-3333-4333-8333-333333333333");
+    assert.strictEqual(claimRes.requiresResolution, true);
+
+    // Background pullCloudPolicy honors remote apply_mode === "FORCE_REPLACE" by deferring to conflict prompt + snapshot
+    await set("cloudDeviceId", "apply-mode-force-dev");
+    await set("blockedDomains", ["keep-local-until-confirmed.com"]);
+    await set("pendingRemotePolicyConflict", null);
+    await testPullCloudPolicy();
+    assert.deepStrictEqual(
+      await get("blockedDomains"),
+      ["keep-local-until-confirmed.com"],
+      "Background pull must NOT silently overwrite local domains when remote apply_mode is FORCE_REPLACE",
+    );
+    const pendingConflict = await get("pendingRemotePolicyConflict");
+    assert.ok(pendingConflict && pendingConflict.payload.blocked_domains?.includes("forced-by-remote.com"));
+
+    // Offline FORCE_REPLACE must fail closed without overwriting from cachedPolicyPayload
+    await set("cloudAuthSession", null);
+    await set("isPairedWithConsole", true);
+    await set("cachedPolicyPayload", { schema_version: 2, blocked_domains: [] });
+    const offlineForce = await pullAndApplyCloudPolicy("FORCE_REPLACE");
+    assert.strictEqual(offlineForce.success, false, "Offline FORCE_REPLACE must fail closed");
+    assert.deepStrictEqual(await get("blockedDomains"), ["keep-local-until-confirmed.com"]);
+
+    // Restore auth session for quota checks
+    await set("cloudAuthSession", {
+      accessToken: "mock-jwt-token",
+      refreshToken: "mock-refresh-token",
+      userId: "user-quota-123",
+      email: "tester@amnishield.com",
+      expiresAt: Date.now() + 3600_000,
+    });
+
+    // New device attempted pairing when 5/5 are active -> MUST BE REJECTED
+    const quotaNew = await checkDeviceQuota("user-quota-123", "new-device-id", "mock-jwt-token");
+    assert.strictEqual(quotaNew.allowed, false, "5/5 active devices must reject new device");
+    assert.strictEqual(quotaNew.activeCount, 5);
+    assert.ok(quotaNew.message?.includes("Device limit reached (5/5 active devices)"));
+
+    // Existing device re-pairing -> MUST BE ALLOWED (Idempotent)
+    const quotaExisting = await checkDeviceQuota("user-quota-123", "dev-3", "mock-jwt-token");
+    assert.strictEqual(quotaExisting.allowed, true, "Existing device ID must allow re-pairing (idempotency)");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 })();
 
 console.log("Alhamdulillah - All Content Blocker, Safe Search & PolicyPayload v2 tests passed successfully!");

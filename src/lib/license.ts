@@ -65,9 +65,8 @@ export async function verifyLicense(licenseKey: string): Promise<LicensePayload 
 }
 
 export async function isPremium(): Promise<boolean> {
-  const guardianPremium = await get("guardianIsPremium");
-  if (guardianPremium === true) return true;
-
+  // Offline-first ECDSA NIST P-256 signature verification is strictly required;
+  // never bypass cryptographic validation using unauthenticated local daemon flags.
   const licenseKey = await get("licenseKey");
   if (!licenseKey) return false;
 

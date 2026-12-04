@@ -29,14 +29,16 @@ AmniShield Browser Extension delivers private, zero-telemetry web filtering, sho
 - [x] Options and popup management interface built with React and Tailwind CSS.
 - [x] Dual-browser support: Chromium (Chrome, Brave, Edge MV3) and Firefox (AMO MV2).
 
-### Milestone 0.3.0 - Cloud Policy Sync & PolicyPayload v2 Alignment [COMPLETED - CURRENT]
+### Milestone 0.3.0 - Cloud Policy Sync & PolicyPayload v2 Alignment [COMPLETED]
 - [x] **PolicyPayload v2 Integration:** Structured payload support separating `blocked_domains`, `blocked_keywords`, and multi-blocker schedule matrices.
 - [x] **Pre-Sync Snapshot & Recovery:** Automated snapshot backups prior to applying cloud policies to guarantee non-destructive sync rollback.
 - [x] **Dual Conflict Resolution Strategies:** Support for both non-destructive `MERGE` and authoritative `FORCE_REPLACE` policy application modes.
 - [x] **Data Collection Privacy Compliance:** Explicit Firefox `data_collection_permissions: { required: ["none"] }` configuration verifying strict zero telemetry.
 - [x] **Automated CWS Packaging:** Standardized store zip distribution script generating `AmniShield-Browser-Extension-CWS.zip`.
 
-### Milestone 0.4.0 - Ephemeral Pairing & Ecosystem Realtime [UPCOMING]
-- [ ] Ephemeral 6-digit PIN and QR code pairing directly from extension options page to Web Console.
-- [ ] Supabase Realtime WebSocket client for instantaneous cross-device policy propagation.
-- [ ] Schedule time-window countdown timers within the popup badge.
+### Milestone 0.4.0 - First-Class Standalone Gate, Symmetric QR/PIN Pairing & Master PIN Resolution [IN PROGRESS - STEP 2 COMPLETE]
+- [x] **First-Class Onboarding Choice:** Explicit onboarding choice in Step 5 between "Continue without an Account (Complete Offline Mode)" [RECOMMENDED - LOCAL ONLY] and "Enable Ecosystem Cloud Sync & Pairing" [OPTIONAL MULTI-DEVICE].
+- [x] **Strict Standalone Network Gate:** In `accountMode: "standalone"` without an active pairing PIN or session, all cloud sync routines (`pullAndApplyCloudPolicy`, `pushLocalPolicyToCloud`, `pollDualSync`) short-circuit with zero outbound network requests.
+- [x] **On-Demand Mode Switching:** In-app control under Protection & Sync allowing instantaneous switching between Offline Standalone Mode and Cloud Sync Mode at any time.
+- [x] **Ephemeral 6-Digit PIN & Symmetric Local QR Quick-Pairing:** Popup header `"Pair"` link to Dashboard `#pair`, 2-way QR/PIN handshake (`claimConsolePairingPin` & `generateExtensionPairingSession`), strict 5-device quota gate (`MAX_PAIRED_DEVICES = 5`), instant rule/Master PIN conflict resolution modal, and `v3$` PBKDF2 hashing parity.
+- [ ] **Air-Gapped Offline PolicyPayload v2 JSON File Export/Import:** Standalone cryptographic JSON file import and export allowing air-gapped distribution of rules, schedules, and filters without external connectivity.

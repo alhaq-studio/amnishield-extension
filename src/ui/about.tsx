@@ -62,7 +62,7 @@ export function AboutPanel({ onStartTour }: { onStartTour?: () => void }) {
                   Download for Windows
                 </ArrowLink>
                 <ArrowLink href={LINKS.windowsRepo} className={`${btnOutline} text-xs`}>
-                  Source Code ↗
+                  Source Code -&gt;
                 </ArrowLink>
               </div>
             </div>
@@ -85,7 +85,7 @@ export function AboutPanel({ onStartTour }: { onStartTour?: () => void }) {
               </p>
               <div className="mt-3">
                 <ArrowLink href={LINKS.downloadPage} className={`${btnOutline} text-xs`}>
-                  Get on Android ↗
+                  Get on Android -&gt;
                 </ArrowLink>
               </div>
             </div>
@@ -103,10 +103,10 @@ export function AboutPanel({ onStartTour }: { onStartTour?: () => void }) {
         </p>
         <div className="mt-5 flex flex-wrap gap-3">
           <ArrowLink href={LINKS.github} className={btnOutline}>
-            View on GitHub ↗
+            View on GitHub -&gt;
           </ArrowLink>
           <ArrowLink href={LINKS.website} className={btnOutline}>
-            Al-Haq Studio Website ↗
+            Al-Haq Studio Website -&gt;
           </ArrowLink>
         </div>
       </section>
@@ -121,13 +121,13 @@ export function AboutPanel({ onStartTour }: { onStartTour?: () => void }) {
             Contact Support
           </ArrowLink>
           <ArrowLink href={LINKS.patreon} className={btnOutline}>
-            Patreon ↗
+            Patreon -&gt;
           </ArrowLink>
           <ArrowLink href={LINKS.buymeacoffee} className={btnOutline}>
-            Buy Me a Coffee ↗
+            Buy Me a Coffee -&gt;
           </ArrowLink>
           <ArrowLink href={LINKS.kofi} className={btnOutline}>
-            Ko-fi ↗
+            Ko-fi -&gt;
           </ArrowLink>
         </div>
       </section>

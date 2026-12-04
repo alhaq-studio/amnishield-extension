@@ -195,11 +195,14 @@ export default defineBackground(() => {
   void pollDualSync().then(() => syncDeclarativeNetRequestRules());
 
   // Fast 2-second polling interval for real-time Windows App rule updates
-  setInterval(() => {
-    void pollGuardianStatus().then(() => syncDeclarativeNetRequestRules());
+  setInterval(async () => {
+    const settings = await get("settings");
+    if (settings.syncRulesEnabled !== false) {
+      void pollGuardianStatus().then(() => syncDeclarativeNetRequestRules());
+    }
   }, 2000);
 
-  watch((changed) => {
+  watch(async (changed) => {
     if ("focus" in changed) {
       scheduleFocusEnd(changed.focus ?? null);
       void evaluateAllTabs();
@@ -213,9 +216,18 @@ export default defineBackground(() => {
       void syncDeclarativeNetRequestRules();
       if ("blockedDomains" in changed && Array.isArray(changed.blockedDomains)) {
         const domains = changed.blockedDomains;
-        import("../lib/guardianSync").then(({ postUpdateDomainsToGuardian }) => {
-          void postUpdateDomainsToGuardian(domains);
-        });
+        const [currentSettings, lastRemoteApplyTs] = await Promise.all([
+          get("settings"),
+          get("lastRemoteApplyTimestamp"),
+        ]);
+        // Break remote-apply -> storage-watch -> push feedback loop
+        const isEchoFromRemoteApply =
+          typeof lastRemoteApplyTs === "number" && Date.now() - lastRemoteApplyTs < 4000;
+        if (currentSettings.syncRulesEnabled !== false && !isEchoFromRemoteApply) {
+          import("../lib/guardianSync").then(({ postUpdateDomainsToGuardian }) => {
+            void postUpdateDomainsToGuardian(domains);
+          });
+        }
       }
     }
     if ("grants" in changed) scheduleGrantEnd(changed.grants ?? {});
@@ -256,13 +268,15 @@ export default defineBackground(() => {
 
   browser.webNavigation.onBeforeNavigate.addListener(async (details) => {
     if (details.frameId !== 0) return;
+    const settings = await get("settings");
     try {
-      await pollGuardianStatus();
+      if (settings.syncRulesEnabled !== false) {
+        await pollGuardianStatus();
+      }
       await syncDeclarativeNetRequestRules();
       await evaluateTab(details.tabId, details.url, details.tabId === focusedTabId);
     } catch {}
 
-    const settings = await get("settings");
     if (settings.safeSearchEnabled) {
       const redirectUrl = getSafeSearchRedirect(details.url, true);
       if (redirectUrl && redirectUrl !== details.url) {

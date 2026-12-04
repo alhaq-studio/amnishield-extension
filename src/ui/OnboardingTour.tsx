@@ -1,5 +1,9 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import type { Settings } from "../lib/types";
+import { type PairingResult } from "../lib/cloudSync";
+import { get } from "../lib/storage";
+import { PairDeviceModal } from "./PairDeviceModal";
+import { SyncConflictResolutionModal } from "./SyncConflictResolutionModal";
 
 interface OnboardingTourProps {
   settings: Settings;
@@ -11,6 +15,25 @@ export function OnboardingTour({ settings, onComplete, onClose }: OnboardingTour
   const [currentStep, setCurrentStep] = useState<number>(1);
   const [adultEnabled, setAdultEnabled] = useState<boolean>(settings.adultContentEnabled ?? true);
   const [safeSearchEnabled, setSafeSearchEnabled] = useState<boolean>(settings.safeSearchEnabled ?? true);
+  const [accountMode, setAccountMode] = useState<"standalone" | "cloud_sync" | "console_managed">(
+    settings.accountMode === "console_managed"
+      ? "console_managed"
+      : settings.accountMode === "cloud_sync"
+      ? "cloud_sync"
+      : "standalone",
+  );
+  const [showPairModal, setShowPairModal] = useState<boolean>(false);
+  const [showConflictModal, setShowConflictModal] = useState<boolean>(false);
+  const [pendingPairingResult, setPendingPairingResult] = useState<PairingResult | null>(null);
+  const [isPaired, setIsPaired] = useState<boolean>(false);
+  const [isManaged, setIsManaged] = useState<boolean>(settings.accountMode === "console_managed");
+  const [localDomains, setLocalDomains] = useState<string[]>([]);
+
+  useEffect(() => {
+    void get("blockedDomains").then((d) => setLocalDomains(d ?? []));
+    void get("isPairedWithConsole").then((p) => setIsPaired(Boolean(p)));
+    void get("isConsoleManaged").then((m) => setIsManaged(Boolean(m)));
+  }, []);
 
   const TOTAL_STEPS = 7;
 
@@ -29,8 +52,14 @@ export function OnboardingTour({ settings, onComplete, onClose }: OnboardingTour
   };
 
   const finishTour = () => {
+    const resolvedMode = isPaired && isManaged ? "console_managed" : accountMode;
+    const isCloud = resolvedMode === "cloud_sync" || resolvedMode === "console_managed";
     const updated: Settings = {
       ...settings,
+      accountMode: resolvedMode,
+      syncRulesEnabled: isCloud,
+      personalCloudSyncEnabled: isCloud,
+      syncAppUsageEnabled: isCloud,
       adultContentEnabled: adultEnabled,
       safeSearchEnabled: safeSearchEnabled,
       onboardingCompleted: true,
@@ -233,51 +262,91 @@ export function OnboardingTour({ settings, onComplete, onClose }: OnboardingTour
             </div>
           )}
 
-          {/* Step 5: Ecosystem Sync */}
+          {/* Step 5: Setup Mode Choice */}
           {currentStep === 5 && (
             <div className="flex flex-col gap-5 my-auto animate-rise">
               <div className="flex items-center gap-3">
                 <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#10b981]/20 border border-[#10b981]/40 text-[#34d399]">
                   <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
                   </svg>
                 </div>
                 <div>
-                  <span className="text-xs uppercase tracking-wider text-[#34d399] font-medium">Amn Ecosystem</span>
-                  <h3 className="text-xl font-bold text-white">Cross-Device Guardian &amp; Sync</h3>
+                  <span className="text-xs uppercase tracking-wider text-[#34d399] font-medium">Privacy &amp; Setup Mode</span>
+                  <h3 className="text-xl font-bold text-white">Choose Your Architecture Mode</h3>
                 </div>
               </div>
 
               <p className="text-sm text-[#988baf]">
-                AmniShield seamlessly integrates across your devices for centralized protection:
+                Select how you would like to run AmniShield on this browser. You can change this anytime under Protection settings:
               </p>
 
-              <div className="space-y-2.5 text-xs">
-                <div className="flex items-center justify-between p-3.5 rounded-2xl bg-[#241840] border border-[#34255c]">
-                  <div className="flex items-center gap-3">
-                    <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 text-[#c8b8ff] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
-                    </svg>
-                    <div>
-                      <span className="text-[#f3ecff] font-semibold block">AmniShield Windows Guardian</span>
-                      <span className="text-[#988baf] text-[11px]">System-wide desktop process monitor &amp; hosts filtering.</span>
-                    </div>
+              <div className="space-y-3">
+                <button
+                  type="button"
+                  onClick={() => setAccountMode("standalone")}
+                  className={`w-full text-left p-4 rounded-2xl border transition-all cursor-pointer ${
+                    accountMode === "standalone"
+                      ? "bg-[#241840] border-[#c8b8ff] shadow-[0_0_20px_rgba(200,184,255,0.15)] ring-1 ring-[#c8b8ff]"
+                      : "bg-[#241840]/60 border-[#34255c] hover:border-[#34255c]/80 opacity-75"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <span className="text-sm font-semibold text-white">
+                      Continue without an Account (Complete Offline Mode)
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-[10px] font-bold tracking-wider uppercase shrink-0">
+                      [RECOMMENDED - LOCAL ONLY]
+                    </span>
                   </div>
-                  <span className="px-2.5 py-0.5 rounded-full bg-[#10b981]/15 text-[#34d399] text-[10px] font-semibold">Active Sync</span>
-                </div>
+                  <p className="text-xs text-[#988baf] leading-relaxed">
+                    100% on-device privacy. All rules, schedules, focus sessions, and offline ECDSA license keys run completely locally in your browser with zero network calls, zero tracking, and zero telemetry.
+                  </p>
+                </button>
 
-                <div className="flex items-center justify-between p-3.5 rounded-2xl bg-[#241840] border border-[#34255c]">
-                  <div className="flex items-center gap-3">
-                    <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 text-[#60a5fa] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z" />
-                    </svg>
-                    <div>
-                      <span className="text-[#f3ecff] font-semibold block">AmniShield Android Client</span>
-                      <span className="text-[#988baf] text-[11px]">Accessibility Service node blocking &amp; focus mode.</span>
-                    </div>
+                <button
+                  type="button"
+                  onClick={() => setAccountMode("cloud_sync")}
+                  className={`w-full text-left p-4 rounded-2xl border transition-all cursor-pointer ${
+                    accountMode === "cloud_sync"
+                      ? "bg-[#241840] border-[#c8b8ff] shadow-[0_0_20px_rgba(200,184,255,0.15)] ring-1 ring-[#c8b8ff]"
+                      : "bg-[#241840]/60 border-[#34255c] hover:border-[#34255c]/80 opacity-75"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <span className="text-sm font-semibold text-white">
+                      Enable Ecosystem Cloud Sync &amp; Pairing
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-[#3b82f6]/20 text-[#60a5fa] border border-[#3b82f6]/30 text-[10px] font-bold tracking-wider uppercase shrink-0">
+                      [OPTIONAL MULTI-DEVICE]
+                    </span>
                   </div>
-                  <span className="px-2.5 py-0.5 rounded-full bg-[#3b82f6]/15 text-[#60a5fa] text-[10px] font-semibold">Ready</span>
-                </div>
+                  <p className="text-xs text-[#988baf] leading-relaxed">
+                    Synchronize custom blocklists, schedules, and strict mode limits across your Android phone, Windows Guardian app, and Web Console.
+                  </p>
+                </button>
+
+                {accountMode === "cloud_sync" && (
+                  <div className="mt-2 p-3 rounded-xl bg-[#2a1c4a] border border-[#3d2b6b] flex items-center justify-between gap-3">
+                    <div className="text-xs text-[#dcd2f5]">
+                      {isPaired ? (
+                        <span className="flex items-center gap-1.5 text-emerald-400 font-semibold">
+                          <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                          Device paired with Cloud Sync
+                        </span>
+                      ) : (
+                        <span>Pair now with your phone or console to sync rules immediately.</span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowPairModal(true)}
+                      className="px-3 py-1.5 rounded-lg bg-[#6366f1] text-white text-xs font-semibold hover:bg-[#4f46e5] transition-colors shrink-0"
+                    >
+                      {isPaired ? "Re-Pair / Switch" : "Pair Device (QR / PIN)"}
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -405,6 +474,40 @@ export function OnboardingTour({ settings, onComplete, onClose }: OnboardingTour
           </div>
         </div>
       </div>
+
+      <PairDeviceModal
+        isOpen={showPairModal}
+        onClose={() => setShowPairModal(false)}
+        onPairingComplete={(res) => {
+          setPendingPairingResult(res);
+          setShowConflictModal(true);
+        }}
+        activeDeviceCount={isPaired ? 1 : 0}
+      />
+
+      <SyncConflictResolutionModal
+        isOpen={showConflictModal}
+        onClose={() => {
+          setShowConflictModal(false);
+          setPendingPairingResult(null);
+        }}
+        onResolved={() => {
+          const managed = Boolean(pendingPairingResult?.isManaged);
+          setIsPaired(true);
+          setIsManaged(managed);
+          setAccountMode(managed ? "console_managed" : "cloud_sync");
+          setPendingPairingResult(null);
+        }}
+        remotePayload={pendingPairingResult?.policyPayload ?? null}
+        isManaged={Boolean(pendingPairingResult?.isManaged)}
+        pairingMeta={{
+          deviceId: pendingPairingResult?.deviceId,
+          ownerId: pendingPairingResult?.ownerId,
+          deviceName: pendingPairingResult?.deviceName,
+        }}
+        localSettings={settings}
+        localBlockedDomains={localDomains}
+      />
     </div>
   );
 }
