@@ -416,8 +416,8 @@ export function OnboardingTour({ settings, onComplete, onClose }: OnboardingTour
                   <div className="flex items-center gap-3">
                     <div className="h-2.5 w-2.5 rounded-full bg-emerald-400 shrink-0" />
                     <div>
-                      <span className="text-sm font-semibold text-[#f3ecff] block">Adult &amp; Harmful Content Filter</span>
-                      <span className="text-xs text-[#988baf]">Blocks known explicit domains and inappropriate content.</span>
+                      <span className="text-sm font-semibold text-[#f3ecff] block">Adult / NSFW Content Filter</span>
+                      <span className="text-xs text-[#988baf]">Blocks pornography and sexually explicit websites.</span>
                     </div>
                   </div>
                   <input

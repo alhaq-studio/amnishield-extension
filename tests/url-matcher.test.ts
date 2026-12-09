@@ -1,5 +1,5 @@
 import assert from "assert";
-import { matchKeyword, groupMatches } from "../src/lib/match";
+import { matchKeyword, groupMatches, isSafeUserRegex } from "../src/lib/match";
 import { parseLocation, domainMatches } from "../src/lib/url";
 
 console.log("Bismillah - Running URL & Keyword Matcher Tests...");
@@ -10,6 +10,8 @@ console.log("Bismillah - Running URL & Keyword Matcher Tests...");
   assert.strictEqual(matchKeyword(loc, "instagram.com"), true, "Should match exact domain");
   assert.strictEqual(matchKeyword(loc, "www.instagram.com"), true, "Should match www normalized domain");
   assert.strictEqual(matchKeyword(loc, "facebook.com"), false, "Should not match different domain");
+  assert.strictEqual(domainMatches("sub.instagram.com", "instagram.com"), true);
+  assert.strictEqual(domainMatches("notinstagram.com", "instagram.com"), false);
 }
 
 // 2. Subdomain & Wildcard Matching
@@ -18,6 +20,7 @@ console.log("Bismillah - Running URL & Keyword Matcher Tests...");
   assert.strictEqual(matchKeyword(loc, "youtube.com"), true, "Should match root domain with subdomains");
   assert.strictEqual(matchKeyword(loc, "*.youtube.com"), true, "Should match wildcard subdomain");
   assert.strictEqual(matchKeyword(loc, "sub.*.youtube.com"), true, "Should match nested wildcard");
+  assert.strictEqual(matchKeyword(loc, "sub.?.youtube.com"), true, "Should match single-char wildcard");
 }
 
 // 3. Path Matching
@@ -53,6 +56,58 @@ console.log("Bismillah - Running URL & Keyword Matcher Tests...");
 
   assert.strictEqual(groupMatches(loc, blocklist), true, "Should match list of domains");
   assert.strictEqual(groupMatches(loc, safelist), false, "Should not match safe domains");
+}
+
+// 7. ReDoS Catastrophic Backtracking & Adversarial Input Defense
+{
+  const unsafePatterns = [
+    "(a+)+$",
+    "([a-z]+)*$",
+    "(a|aa)+$",
+    "(.*)*x",
+    "([a-z]{1,5}){2,}",
+    "(a+)\\1",
+    "a".repeat(257),
+    "",
+  ];
+  for (const pat of unsafePatterns) {
+    assert.strictEqual(isSafeUserRegex(pat), false, `Unsafe regex must be rejected: ${pat.slice(0, 32)}`);
+  }
+
+  // Verify ReDoS inputs execute in < 50ms even on long adversarial paths
+  const evilLoc = parseLocation(`https://evil.example/${"a".repeat(3000)}!`)!;
+  const t0 = performance.now();
+  assert.strictEqual(matchKeyword(evilLoc, "r:(a+)+$"), false);
+  assert.strictEqual(matchKeyword(evilLoc, "r:([a-z]+)*$"), false);
+  assert.strictEqual(matchKeyword(evilLoc, "r:(a|aa)+$"), false);
+  assert.strictEqual(matchKeyword(evilLoc, "r:(.*)*x"), false);
+  assert.strictEqual(matchKeyword(evilLoc, "r:([a-z]{1,5}){2,}"), false);
+  assert.strictEqual(matchKeyword(evilLoc, "r:(a+)\\1"), false);
+  assert.strictEqual(matchKeyword(evilLoc, `r:${"a".repeat(260)}`), false);
+  assert.strictEqual(matchKeyword(evilLoc, "r:[unclosed("), false);
+  assert.strictEqual(matchKeyword(evilLoc, ".*+?^${}()|[]\\"), false);
+  assert.strictEqual(matchKeyword(evilLoc, "   "), false);
+  const elapsed = performance.now() - t0;
+  assert.ok(elapsed < 50, `Adversarial ReDoS checks took ${elapsed.toFixed(2)}ms (budget < 50ms)`);
+}
+
+// 8. Malformed / Non-HTTP URL Scheme Defense
+{
+  for (const bad of [
+    "",
+    "not a url",
+    "javascript:alert(1)",
+    "data:text/html,<script>alert(1)</script>",
+    "chrome://settings",
+    "chrome-extension://abcdef/options.html",
+    "moz-extension://abcdef/options.html",
+    "edge://settings",
+    "about:blank",
+    "file:///C:/Windows/System32/drivers/etc/hosts",
+    "view-source:https://example.com",
+  ]) {
+    assert.strictEqual(parseLocation(bad), null, `Non-web/malformed URL must return null: ${bad}`);
+  }
 }
 
 console.log("Alhamdulillah - All URL & Keyword Matcher tests passed successfully!");

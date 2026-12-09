@@ -2,7 +2,7 @@
   "name": "amni-shield",
   "description": "Blocks harmful and distracting websites using custom domain lists, keyword filters, and scheduled blocking rules.",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.3.1",
   "type": "module",
   "imports": {
     "#imports": "./tests/mock-imports.ts"
@@ -16,7 +16,7 @@
     "zip": "wxt zip && mkdir -p dist && cp -a .output/*.zip dist/ 2>/dev/null || true",
     "zip:firefox": "wxt zip -b firefox && mkdir -p dist && cp -a .output/*.zip dist/ 2>/dev/null || true",
     "dist": "npm run zip && npm run zip:firefox",
-    "test": "npx tsx tests/content-blockers.test.ts && npx tsx tests/url-matcher.test.ts && npx tsx tests/comprehensive-6pillar.test.ts",
+    "test": "npx tsx tests/content-blockers.test.ts && npx tsx tests/url-matcher.test.ts && npx tsx tests/comprehensive-6pillar.test.ts && npx tsx tests/background-adversarial.test.ts",
     "check": "tsc --noEmit && npm run test",
     "compile": "tsc --noEmit",
     "postinstall": "wxt prepare"

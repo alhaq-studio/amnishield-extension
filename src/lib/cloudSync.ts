@@ -1,14 +1,18 @@
 import { get, set, type CloudAuthSession } from "./storage";
+import { verifyPassword } from "./password";
 import {
   defaultFocusModePolicy,
   defaultReelBlocker,
   type LegacyScheduleObject,
+  type PinScopeType,
   type PolicyPayloadV2,
   type PolicyScheduleRule,
+  type PolicyScopeType,
   type PreSyncRuleSnapshot,
   type Settings,
   type UserProfileConfig,
   MAX_PAIRED_DEVICES,
+  MAX_PAIRED_DEVICES_PRO,
   ERR_DEVICE_LIMIT_REACHED,
 } from "./types";
 import { normalizeScheduleDays } from "../core/blocker";
@@ -28,7 +32,30 @@ import {
 } from "./syncCrypto";
 import QRCode from "qrcode";
 
-export { MAX_PAIRED_DEVICES, ERR_DEVICE_LIMIT_REACHED };
+export { MAX_PAIRED_DEVICES, MAX_PAIRED_DEVICES_PRO, ERR_DEVICE_LIMIT_REACHED };
+
+export function getMaxDevicesForPlan(isPremium?: boolean): number {
+  return isPremium ? MAX_PAIRED_DEVICES_PRO : MAX_PAIRED_DEVICES;
+}
+
+function getExtensionAppVersion(): string {
+  try {
+    const manifest = (globalThis as any)?.chrome?.runtime?.getManifest?.() ?? (globalThis as any)?.browser?.runtime?.getManifest?.();
+    if (manifest?.version) return String(manifest.version);
+  } catch {}
+  return "2026.8.22";
+}
+
+function buildAppliedSummary(payload: PolicyPayloadV2, hasPin: boolean): Record<string, unknown> {
+  return {
+    domains: Array.isArray(payload.blocked_domains) ? payload.blocked_domains.length : 0,
+    keywords: Array.isArray(payload.blocked_keywords) ? payload.blocked_keywords.length : 0,
+    categories: Array.isArray(payload.blocked_categories) ? payload.blocked_categories.length : 0,
+    schedules: Array.isArray(payload.schedules) ? payload.schedules.length : 0,
+    strict_mode: (payload.focus_mode?.strictness ?? 0) > 0 || payload.focus_mode?.allow_early_stop === false,
+    pin_active: hasPin,
+  };
+}
 
 export const SUPABASE_URL = "https://jrgpmcomvibgklmvnxud.supabase.co";
 export const SUPABASE_ANON_KEY =
@@ -59,6 +86,13 @@ export interface CloudSyncStatus {
   isLoggedIn: boolean;
   isPairedWithConsole: boolean;
   isConsoleManaged: boolean;
+  policyScope: PolicyScopeType;
+  profileId?: string;
+  profileName?: string;
+  pinScope: PinScopeType;
+  appliedPolicyVersion?: number;
+  maxDevices: number;
+  vaultUnlocked: boolean;
   userEmail?: string;
   userId?: string;
   ownerId?: string;
@@ -105,12 +139,14 @@ function generateUuidV4(): string {
 }
 
 function cleanDomainEntry(raw: string): string {
+  if (typeof raw !== "string") return "";
   return raw
     .trim()
     .toLowerCase()
     .replace(/^https?:\/\//, "")
     .replace(/^www\./, "")
-    .split("/")[0]
+    .split(/[/?#]/)[0]
+    .replace(/:\d+$/, "")
     .trim();
 }
 
@@ -301,14 +337,16 @@ export async function applyPolicyPayload(
     ? payload.blocked_domains.map(cleanDomainEntry).filter(Boolean)
     : [];
 
+  const safeCurrentDomains = Array.isArray(currentBlockedDomains) ? currentBlockedDomains : [];
+  const safeCurrentGuardianCustom = Array.isArray(currentGuardianCustom) ? currentGuardianCustom : [];
   let finalDomains: string[];
   let finalGuardianCustom: string[];
   if (mode === "FORCE_REPLACE") {
     finalDomains = Array.from(new Set(remoteDomains));
     finalGuardianCustom = Array.from(new Set(remoteDomains));
   } else {
-    finalDomains = Array.from(new Set([...(currentBlockedDomains ?? []), ...remoteDomains]));
-    finalGuardianCustom = Array.from(new Set([...(currentGuardianCustom ?? []), ...remoteDomains]));
+    finalDomains = Array.from(new Set([...safeCurrentDomains, ...remoteDomains]));
+    finalGuardianCustom = Array.from(new Set([...safeCurrentGuardianCustom, ...remoteDomains]));
   }
 
   // 2. Blocked Keywords (strictly separate from blocked_domains)
@@ -362,36 +400,27 @@ export async function applyPolicyPayload(
 
   const nextSocialPack = mode === "FORCE_REPLACE" ? hasSocialCat : Boolean(currentSocialPack || hasSocialCat);
 
-  // 4. Strict Mode & Allow Unblur & Focus Mode Policy
-  if (typeof payload.strict_mode === "boolean") {
-    nextSettings.strictMode = payload.strict_mode;
-  } else if (mode === "FORCE_REPLACE") {
-    nextSettings.strictMode = false;
-  }
-
-  if (typeof payload.allow_unblur === "boolean") {
-    nextSettings.allowUnblur = payload.allow_unblur;
-  } else if (mode === "FORCE_REPLACE") {
-    nextSettings.allowUnblur = true;
-  }
-
+  // 4. Focus Session Lock (explicit focus_mode takes precedence; legacy strict_mode is fallback ONLY when focus_mode omits it)
   const baseFocusPolicy = nextSettings.focusModePolicy ?? defaultFocusModePolicy();
-  if (payload.focus_mode && typeof payload.focus_mode === "object") {
+  const hasExplicitFocus = Boolean(payload.focus_mode && typeof payload.focus_mode === "object");
+  const legacyStrict = typeof payload.strict_mode === "boolean" ? payload.strict_mode : false;
+
+  if (hasExplicitFocus) {
     nextSettings.focusModePolicy = {
       strictness:
-        typeof payload.focus_mode.strictness === "number"
-          ? payload.focus_mode.strictness
-          : nextSettings.strictMode
-          ? 1
+        typeof payload.focus_mode!.strictness === "number"
+          ? payload.focus_mode!.strictness
+          : typeof payload.strict_mode === "boolean"
+          ? (payload.strict_mode ? 1 : 0)
           : baseFocusPolicy.strictness,
       allow_early_stop:
-        typeof payload.focus_mode.allow_early_stop === "boolean"
-          ? payload.focus_mode.allow_early_stop
-          : nextSettings.strictMode
-          ? false
+        typeof payload.focus_mode!.allow_early_stop === "boolean"
+          ? payload.focus_mode!.allow_early_stop
+          : typeof payload.strict_mode === "boolean"
+          ? !payload.strict_mode
           : baseFocusPolicy.allow_early_stop,
-      always_whitelisted_apps: Array.isArray(payload.focus_mode.always_whitelisted_apps)
-        ? payload.focus_mode.always_whitelisted_apps.map(String)
+      always_whitelisted_apps: Array.isArray(payload.focus_mode!.always_whitelisted_apps)
+        ? payload.focus_mode!.always_whitelisted_apps.map(String)
         : mode === "FORCE_REPLACE"
         ? []
         : baseFocusPolicy.always_whitelisted_apps,
@@ -399,10 +428,15 @@ export async function applyPolicyPayload(
   } else if (typeof payload.strict_mode === "boolean") {
     nextSettings.focusModePolicy = {
       ...baseFocusPolicy,
-      strictness: payload.strict_mode ? 1 : 0,
-      allow_early_stop: !payload.strict_mode,
+      strictness: legacyStrict ? 1 : 0,
+      allow_early_stop: !legacyStrict,
     };
+  } else if (mode === "FORCE_REPLACE") {
+    nextSettings.focusModePolicy = defaultFocusModePolicy();
   }
+
+  nextSettings.strictMode = (nextSettings.focusModePolicy?.strictness ?? 0) > 0;
+  nextSettings.allowUnblur = nextSettings.focusModePolicy?.allow_early_stop !== false;
 
   // 5. Reel / Short-Form Video Blocker (`reel_blocker`)
   const baseReel = nextSettings.reelBlocker ?? defaultReelBlocker();
@@ -500,6 +534,12 @@ export async function applyPolicyPayload(
     nextSettings.screenTimeLimits = [];
   }
 
+  if (Array.isArray(payload.blocked_desktop_apps)) {
+    nextSettings.blockedDesktopApps = payload.blocked_desktop_apps.map(String);
+  } else if (mode === "FORCE_REPLACE") {
+    nextSettings.blockedDesktopApps = [];
+  }
+
   if (typeof payload.global_daily_limit_minutes === "number") {
     nextSettings.globalDailyLimitMinutes = payload.global_daily_limit_minutes;
   } else if (mode === "FORCE_REPLACE") {
@@ -574,12 +614,38 @@ export async function exportLocalPolicyPayload(): Promise<PolicyPayloadV2> {
     get("socialPackActive"),
   ]);
 
-  const allDomains = Array.from(
-    new Set([...(blockedDomains ?? []), ...(guardianCustomDomains ?? [])].map(cleanDomainEntry).filter(Boolean)),
+  const domainSet = new Set<string>(
+    [...(blockedDomains ?? []), ...(guardianCustomDomains ?? [])].map(cleanDomainEntry).filter(Boolean),
   );
-  const allKeywords = Array.from(
-    new Set((settings.blockedKeywords ?? []).map((k) => k.trim().toLowerCase()).filter(Boolean)),
+  const keywordSet = new Set<string>(
+    (settings.blockedKeywords ?? []).map((k) => k.trim().toLowerCase()).filter(Boolean),
   );
+
+  for (const g of settings.groups ?? []) {
+    if (!g.enabled || g.mode === "time") continue;
+    for (const rawMatcher of g.matchers ?? []) {
+      const trimmed = String(rawMatcher || "").trim().toLowerCase();
+      if (!trimmed) continue;
+      const strippedProto = trimmed.replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/+$/, "");
+      const looksLikeDomain =
+        strippedProto.includes(".") &&
+        !strippedProto.includes("/") &&
+        !strippedProto.includes(" ") &&
+        !strippedProto.includes("*") &&
+        !strippedProto.includes("?") &&
+        !strippedProto.startsWith("r:") &&
+        !strippedProto.startsWith("regex:");
+      if (looksLikeDomain) {
+        const cleaned = cleanDomainEntry(strippedProto);
+        if (cleaned) domainSet.add(cleaned);
+      } else {
+        keywordSet.add(trimmed);
+      }
+    }
+  }
+
+  const allDomains = Array.from(domainSet);
+  const allKeywords = Array.from(keywordSet);
 
   const cats = new Set<string>((settings.blockedCategories ?? []).map((c) => c.toLowerCase()));
   if (settings.adultContentEnabled) cats.add("adult");
@@ -636,9 +702,8 @@ export async function exportLocalPolicyPayload(): Promise<PolicyPayloadV2> {
     schema_minor: 1,
     payload_version: "2.1",
     updated_at: new Date().toISOString(),
-    strict_mode: Boolean(settings.strictMode),
-    allow_unblur: settings.allowUnblur !== false,
     blocked_apps: settings.blockedApps ?? [],
+    ...(Array.isArray(settings.blockedDesktopApps) ? { blocked_desktop_apps: settings.blockedDesktopApps } : {}),
     named_block_lists: settings.namedBlockLists ?? {},
     blocked_domains: allDomains,
     blocked_keywords: allKeywords,
@@ -671,7 +736,14 @@ export async function getValidAuthSession(): Promise<CloudAuthSession | null> {
     return session;
   }
 
-  if (!session.refreshToken) return session;
+  if (!session.refreshToken) {
+    if (session.expiresAt && Date.now() >= session.expiresAt - 60_000) {
+      await set("cloudAuthSession", null);
+      await set("cloudAuthToken", "");
+      return null;
+    }
+    return session;
+  }
 
   try {
     const res = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`, {
@@ -682,9 +754,16 @@ export async function getValidAuthSession(): Promise<CloudAuthSession | null> {
       },
       body: JSON.stringify({ refresh_token: session.refreshToken }),
     });
-    if (!res.ok) return session;
+    if (!res.ok) {
+      if (res.status === 400 || res.status === 401) {
+        await set("cloudAuthSession", null);
+        await set("cloudAuthToken", "");
+        return null;
+      }
+      return session;
+    }
     const data = await res.json();
-    if (!data?.access_token) return session;
+    if (!data?.access_token) return null;
 
     const refreshed: CloudAuthSession = {
       accessToken: data.access_token,
@@ -737,15 +816,14 @@ async function ensureExtensionDeviceForSession(session: CloudAuthSession): Promi
     await set("cloudDeviceId", deviceId);
   }
 
-  // Enforce 5-device quota before creating a new extension row on sign-in
+  // Enforce dynamic tier quota before creating a new extension row on sign-in
   const quota = await checkDeviceQuota(session.userId, deviceId, session.accessToken);
   if (!quota.allowed) {
-    await set("lastSyncError", quota.message || "Device limit reached (5/5 active devices).");
+    await set("lastSyncError", quota.message || `Device limit reached (${quota.maxDevices}/${quota.maxDevices} active devices).`);
     return deviceId;
   }
 
   try {
-    const localPayload = await exportLocalPolicyPayload();
     const nowIso = new Date().toISOString();
     await fetch(`${SUPABASE_URL}/rest/v1/devices?on_conflict=id`, {
       method: "POST",
@@ -763,11 +841,14 @@ async function ensureExtensionDeviceForSession(session: CloudAuthSession): Promi
           device_name: deviceName,
           label: deviceName,
           platform: "extension",
+          policy_scope: "global",
+          pin_scope: "shared",
+          app_version: getExtensionAppVersion(),
           is_online: true,
           sync_enabled: true,
           last_heartbeat: nowIso,
           last_seen: nowIso,
-          policy_payload: localPayload,
+          policy_payload: {},
         },
       ]),
     });
@@ -781,7 +862,7 @@ async function ensureExtensionDeviceForSession(session: CloudAuthSession): Promi
 export async function fetchCloudUserProfile(session: CloudAuthSession): Promise<UserProfileConfig | null> {
   try {
     const res = await fetch(
-      `${SUPABASE_URL}/rest/v1/profiles?id=eq.${session.userId}&select=id,email,is_premium,role,license_key`,
+      `${SUPABASE_URL}/rest/v1/profiles?id=eq.${session.userId}&select=id,email,is_premium,role,license_key,workspace_mode,guardian_master_pin_hash`,
       {
         method: "GET",
         headers: {
@@ -797,27 +878,44 @@ export async function fetchCloudUserProfile(session: CloudAuthSession): Promise<
 
     const settings = await get("settings");
     const existingProfile = settings.userProfile ?? {};
+    const isPremium = Boolean(row.is_premium);
     const mergedProfile: UserProfileConfig = {
       ...existingProfile,
       id: row.id || session.userId,
       email: row.email || session.email || existingProfile.email,
-      isPremium: Boolean(row.is_premium),
+      isPremium,
       role: row.role || existingProfile.role || "personal",
+      workspaceMode: row.workspace_mode === "managed" && isPremium ? "managed" : "unified",
       licenseKey: row.license_key || existingProfile.licenseKey,
     };
 
     if (row.license_key) {
       await activateLicenseKey(String(row.license_key));
     }
-    if (row.is_premium) {
-      await set("guardianIsPremium", true);
-    }
+    await set("guardianIsPremium", isPremium);
+    await set("cloudMaxDevices", getMaxDevicesForPlan(isPremium));
 
     await set("settings", { ...settings, userProfile: mergedProfile });
     return mergedProfile;
   } catch {
     return null;
   }
+}
+
+async function enableCloudSyncModeAfterAuth(fallbackEmail?: string): Promise<void> {
+  const settings = await get("settings");
+  const existingProfile = settings.userProfile ?? {};
+  const nextEmail = existingProfile.email || fallbackEmail || "";
+  await set("settings", {
+    ...settings,
+    accountMode: "cloud_sync",
+    personalCloudSyncEnabled: true,
+    syncRulesEnabled: true,
+    userProfile: {
+      ...existingProfile,
+      ...(nextEmail ? { email: nextEmail } : {}),
+    },
+  });
 }
 
 /**
@@ -860,6 +958,7 @@ export async function signInCloudAccount(
     await set("cloudAuthSession", session);
     await set("cloudAuthToken", session.accessToken);
     await fetchCloudUserProfile(session);
+    await enableCloudSyncModeAfterAuth(session.email);
     await ensureExtensionDeviceForSession(session);
 
     return {
@@ -920,6 +1019,7 @@ export async function signUpCloudAccount(
       await set("cloudAuthSession", session);
       await set("cloudAuthToken", session.accessToken);
       await fetchCloudUserProfile(session);
+      await enableCloudSyncModeAfterAuth(session.email);
       await ensureExtensionDeviceForSession(session);
       return { success: true, message: `Account created and signed in as ${cleanEmail}.` };
     }
@@ -932,6 +1032,110 @@ export async function signUpCloudAccount(
     return {
       success: false,
       message: err?.message || "Network error during account registration.",
+    };
+  }
+}
+
+/**
+ * Sends a 6 to 8-digit Email OTP code via Supabase Auth (supports Google/OTP accounts with no password).
+ */
+export async function sendCloudEmailOtp(
+  email: string,
+): Promise<{ success: boolean; message: string }> {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail || !cleanEmail.includes("@")) {
+    return { success: false, message: "Enter a valid email address." };
+  }
+
+  try {
+    const res = await fetch(`${SUPABASE_URL}/auth/v1/otp`, {
+      method: "POST",
+      headers: {
+        apikey: SUPABASE_ANON_KEY,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        email: cleanEmail,
+        create_user: true,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const errMsg =
+        data?.error_description || data?.msg || data?.message || data?.error || `Failed to send code (${res.status})`;
+      return { success: false, message: errMsg };
+    }
+    return {
+      success: true,
+      message: `Verification code sent to ${cleanEmail}. Enter the 6 to 8-digit code below.`,
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      message: err?.message || "Network error while sending verification code.",
+    };
+  }
+}
+
+/**
+ * Verifies a 6 to 8-digit Email OTP code via Supabase Auth and establishes a live cloud session.
+ */
+export async function verifyCloudEmailOtp(
+  email: string,
+  code: string,
+): Promise<{ success: boolean; message: string; session?: CloudAuthSession }> {
+  const cleanEmail = email.trim().toLowerCase();
+  const cleanCode = code.replace(/\s+/g, "").trim();
+  if (!cleanEmail || !cleanEmail.includes("@")) {
+    return { success: false, message: "Enter a valid email address." };
+  }
+  if (!/^\d{6,8}$/.test(cleanCode)) {
+    return { success: false, message: "Enter a valid 6 to 8-digit verification code." };
+  }
+
+  try {
+    const res = await fetch(`${SUPABASE_URL}/auth/v1/verify`, {
+      method: "POST",
+      headers: {
+        apikey: SUPABASE_ANON_KEY,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        email: cleanEmail,
+        token: cleanCode,
+        type: "email",
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.access_token) {
+      const errMsg =
+        data?.error_description || data?.msg || data?.message || data?.error || `Verification failed (${res.status})`;
+      return { success: false, message: errMsg };
+    }
+
+    const session: CloudAuthSession = {
+      accessToken: data.access_token,
+      refreshToken: data.refresh_token || "",
+      userId: data.user?.id || "",
+      email: data.user?.email || cleanEmail,
+      expiresAt: Date.now() + (Number(data.expires_in) || 3600) * 1000,
+    };
+
+    await set("cloudAuthSession", session);
+    await set("cloudAuthToken", session.accessToken);
+    await fetchCloudUserProfile(session);
+    await enableCloudSyncModeAfterAuth(session.email);
+    await ensureExtensionDeviceForSession(session);
+
+    return {
+      success: true,
+      message: `Signed in as ${session.email}.`,
+      session,
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      message: err?.message || "Network error while verifying code.",
     };
   }
 }
@@ -1060,47 +1264,68 @@ export async function deleteCloudAccount(): Promise<{ success: boolean; message:
   }
 }
 
+export async function lockSyncVault(): Promise<void> {
+  await set("syncVaultDekB64", "");
+}
+
 /**
- * Strict 5-device quota checker.
- * Requires an authenticated Supabase JWT (anon access to `public.devices` is revoked).
+ * Dynamic tier quota checker (Core Free = 2, Pro Supporter = 10).
+ * Requires an authenticated Supabase JWT.
  */
 export async function checkDeviceQuota(
   targetUserId: string,
   currentDeviceId?: string,
   accessToken?: string,
-): Promise<{ allowed: boolean; activeCount: number; message?: string }> {
+): Promise<{ allowed: boolean; activeCount: number; maxDevices: number; message?: string }> {
   try {
     const resolvedToken = accessToken || (await getValidAuthSession())?.accessToken;
     if (!resolvedToken) {
       return {
         allowed: false,
         activeCount: 0,
+        maxDevices: MAX_PAIRED_DEVICES,
         message: "Sign in to your AmniShield Cloud Account to verify device quota.",
       };
     }
+
+    const headers = {
+      apikey: SUPABASE_ANON_KEY,
+      Authorization: `Bearer ${resolvedToken}`,
+    };
+
+    let isPremium = false;
+    try {
+      const profRes = await fetch(
+        `${SUPABASE_URL}/rest/v1/profiles?id=eq.${encodeURIComponent(targetUserId)}&select=is_premium&limit=1`,
+        { method: "GET", headers },
+      );
+      if (profRes.ok) {
+        const profRows = await profRes.json();
+        if (Array.isArray(profRows) && profRows[0]) {
+          isPremium = Boolean(profRows[0].is_premium);
+        }
+      }
+    } catch {}
+    const maxDevices = getMaxDevicesForPlan(isPremium);
+    await set("cloudMaxDevices", maxDevices);
+
     const url = `${SUPABASE_URL}/rest/v1/devices?or=(user_id.eq.${encodeURIComponent(targetUserId)},owner_id.eq.${encodeURIComponent(targetUserId)})&select=id,device_name,platform,pairing_token`;
-    const res = await fetch(url, {
-      method: "GET",
-      headers: {
-        apikey: SUPABASE_ANON_KEY,
-        Authorization: `Bearer ${resolvedToken}`,
-      },
-    });
+    const res = await fetch(url, { method: "GET", headers });
 
     if (!res.ok) {
       return {
         allowed: false,
         activeCount: 0,
+        maxDevices,
         message: `Unable to verify device quota (HTTP ${res.status}).`,
       };
     }
 
     const rows = await res.json();
     if (!Array.isArray(rows)) {
-      return { allowed: false, activeCount: 0, message: "Invalid quota response from server." };
+      return { allowed: false, activeCount: 0, maxDevices, message: "Invalid quota response from server." };
     }
 
-    // Active paired devices are those whose pairing handshake completed (pairing_token is null)
     const activeDevices = rows.filter(
       (r: any) => r && (r.pairing_token === null || (currentDeviceId && r.id === currentDeviceId)),
     );
@@ -1110,23 +1335,25 @@ export async function checkDeviceQuota(
     );
 
     if (isExistingDevice) {
-      return { allowed: true, activeCount: activeDevices.length };
+      return { allowed: true, activeCount: activeDevices.length, maxDevices };
     }
 
-    if (activeDevices.length >= MAX_PAIRED_DEVICES) {
+    if (activeDevices.length >= maxDevices) {
       return {
         allowed: false,
         activeCount: activeDevices.length,
-        message: `Device limit reached (${activeDevices.length}/${MAX_PAIRED_DEVICES} active devices). Please remove an existing device from the AmniShield Console or App before pairing.`,
+        maxDevices,
+        message: `Device limit reached (${activeDevices.length}/${maxDevices} active devices). Remove an existing device or upgrade to Pro for up to 10 devices.`,
       };
     }
 
-    return { allowed: true, activeCount: activeDevices.length };
+    return { allowed: true, activeCount: activeDevices.length, maxDevices };
   } catch (err: any) {
     return {
       allowed: false,
       activeCount: 0,
-      message: err?.message || "Network error while checking 5-device quota.",
+      maxDevices: MAX_PAIRED_DEVICES,
+      message: err?.message || "Network error while checking device quota.",
     };
   }
 }
@@ -1240,7 +1467,6 @@ export async function generateExtensionPairingSession(): Promise<ExtensionPairin
   }
 
   const deviceName = deviceNameRaw || "AmniShield Browser Extension";
-  const localPayload = await exportLocalPolicyPayload();
 
   const rpcRes = await fetch(`${SUPABASE_URL}/rest/v1/rpc/create_pairing_session`, {
     method: "POST",
@@ -1252,7 +1478,7 @@ export async function generateExtensionPairingSession(): Promise<ExtensionPairin
     body: JSON.stringify({
       p_device_name: deviceName,
       p_platform: "extension",
-      p_policy_payload: localPayload,
+      p_policy_payload: {},
     }),
   });
 
@@ -1308,7 +1534,7 @@ export async function pollExtensionPairingStatus(
   deviceId: string,
   signal?: AbortSignal,
 ): Promise<PairingResult> {
-  const checkUrl = `${SUPABASE_URL}/rest/v1/devices?id=eq.${encodeURIComponent(deviceId)}&select=id,owner_id,user_id,device_name,is_managed,policy_payload,pairing_token,pairing_expires_at`;
+  const checkUrl = `${SUPABASE_URL}/rest/v1/devices?id=eq.${encodeURIComponent(deviceId)}&select=id,owner_id,user_id,device_name,is_managed,policy_scope,profile_id,pin_scope,pairing_token,pairing_token_expires_at`;
   const deadline = Date.now() + 10 * 60 * 1000;
 
   while (!signal?.aborted && Date.now() < deadline) {
@@ -1336,20 +1562,23 @@ export async function pollExtensionPairingStatus(
           const dev = rows[0];
           if (dev.pairing_token === null) {
             const ownerId = dev.owner_id || dev.user_id ? String(dev.owner_id || dev.user_id) : undefined;
+            if (dev.policy_scope) await set("cloudPolicyScope", dev.policy_scope as PolicyScopeType);
+            if (dev.profile_id) await set("cloudProfileId", String(dev.profile_id));
+            if (dev.pin_scope) await set("cloudPinScope", dev.pin_scope as PinScopeType);
             return {
               success: true,
               deviceId,
               ownerId,
               deviceName: dev.device_name ? String(dev.device_name) : undefined,
               isManaged: Boolean(dev.is_managed),
-              policyPayload: dev.policy_payload as PolicyPayloadV2 | null,
+              policyPayload: null,
               requiresResolution: true,
               message: "Paired successfully with Phone/Console.",
             };
           }
 
-          if (dev.pairing_expires_at) {
-            const expMs = Date.parse(String(dev.pairing_expires_at));
+          if (dev.pairing_token_expires_at) {
+            const expMs = Date.parse(String(dev.pairing_token_expires_at));
             if (!Number.isNaN(expMs) && Date.now() > expMs) {
               return {
                 success: false,
@@ -1431,8 +1660,116 @@ export async function unpairConsoleDevice(): Promise<void> {
   ]);
 }
 
+interface DeviceSyncMeta {
+  deviceId: string;
+  policyScope: PolicyScopeType;
+  profileId: string;
+  profileName: string;
+  pinScope: PinScopeType;
+  isManaged: boolean;
+  devicePinHash: string | null;
+  masterPinHash: string | null;
+  isPremium: boolean;
+}
+
+async function resolveDeviceAndProfileMeta(
+  session: CloudAuthSession,
+  knownDeviceId: string,
+): Promise<DeviceSyncMeta> {
+  const headers: Record<string, string> = {
+    apikey: SUPABASE_ANON_KEY,
+    Authorization: `Bearer ${session.accessToken}`,
+  };
+
+  let deviceId = knownDeviceId;
+  let policyScope: PolicyScopeType = (await get("cloudPolicyScope")) || "global";
+  let profileId = (await get("cloudProfileId")) || "";
+  let profileName = (await get("cloudProfileName")) || "";
+  let pinScope: PinScopeType = (await get("cloudPinScope")) || "shared";
+  let isManaged = Boolean(await get("isConsoleManaged"));
+  let devicePinHash: string | null = null;
+  let masterPinHash: string | null = null;
+  let isPremium = Boolean(await get("guardianIsPremium"));
+
+  if (deviceId) {
+    try {
+      const devRes = await fetch(
+        `${SUPABASE_URL}/rest/v1/devices?id=eq.${encodeURIComponent(deviceId)}&select=id,owner_id,user_id,device_name,is_managed,policy_scope,profile_id,pin_scope,guardian_pin_hash&limit=1`,
+        { method: "GET", headers },
+      );
+      if (devRes.ok) {
+        const rows = await devRes.json();
+        const dev = Array.isArray(rows) ? rows[0] : null;
+        if (dev) {
+          isManaged = Boolean(dev.is_managed);
+          policyScope = (["global", "profile", "custom"].includes(dev.policy_scope) ? dev.policy_scope : "global") as PolicyScopeType;
+          profileId = dev.profile_id ? String(dev.profile_id) : "";
+          pinScope = (["none", "shared", "device"].includes(dev.pin_scope) ? dev.pin_scope : "shared") as PinScopeType;
+          devicePinHash = typeof dev.guardian_pin_hash === "string" ? dev.guardian_pin_hash : null;
+          if (dev.owner_id || dev.user_id) await set("pairedOwnerId", String(dev.owner_id || dev.user_id));
+        }
+      }
+    } catch {}
+  }
+
+  try {
+    const profRes = await fetch(
+      `${SUPABASE_URL}/rest/v1/profiles?id=eq.${encodeURIComponent(session.userId)}&select=is_premium,guardian_master_pin_hash&limit=1`,
+      { method: "GET", headers },
+    );
+    if (profRes.ok) {
+      const pRows = await profRes.json();
+      const prof = Array.isArray(pRows) ? pRows[0] : null;
+      if (prof) {
+        isPremium = Boolean(prof.is_premium);
+        masterPinHash = typeof prof.guardian_master_pin_hash === "string" ? prof.guardian_master_pin_hash : null;
+      }
+    }
+  } catch {}
+
+  if (policyScope === "profile" && profileId) {
+    try {
+      const dpRes = await fetch(
+        `${SUPABASE_URL}/rest/v1/device_profiles?id=eq.${encodeURIComponent(profileId)}&select=name&limit=1`,
+        { method: "GET", headers },
+      );
+      if (dpRes.ok) {
+        const dpRows = await dpRes.json();
+        if (Array.isArray(dpRows) && dpRows[0]?.name) {
+          profileName = String(dpRows[0].name);
+        }
+      }
+    } catch {}
+  } else {
+    profileName = "";
+  }
+
+  await Promise.all([
+    set("isConsoleManaged", isManaged),
+    set("cloudPolicyScope", policyScope),
+    set("cloudProfileId", profileId),
+    set("cloudProfileName", profileName),
+    set("cloudPinScope", pinScope),
+    set("guardianIsPremium", isPremium),
+    set("cloudMaxDevices", getMaxDevicesForPlan(isPremium)),
+  ]);
+
+  return { deviceId, policyScope, profileId, profileName, pinScope, isManaged, devicePinHash, masterPinHash, isPremium };
+}
+
+function resolveRecordKeysForMeta(meta: DeviceSyncMeta): string[] {
+  if (meta.policyScope === "custom" && meta.deviceId) {
+    return [`device:${meta.deviceId}`];
+  }
+  if (meta.policyScope === "profile" && meta.profileId) {
+    return [`profile:${meta.profileId}`];
+  }
+  return ["global", "default", "master"];
+}
+
 /**
- * Fetches the raw PolicyPayload v2 from Supabase (requires authenticated JWT; anon access is disabled).
+ * Fetches the active scoped PolicyPayload v2.1 strictly from E2EE `public.sync_records`.
+ * Retires cleartext `devices.policy_payload` sync reads and reports applied state back to `public.devices`.
  */
 export async function fetchRemotePolicyPayload(): Promise<{
   payload: PolicyPayloadV2 | null;
@@ -1461,82 +1798,79 @@ export async function fetchRemotePolicyPayload(): Promise<{
         Authorization: `Bearer ${session.accessToken}`,
       };
 
-      // 1. Prefer E2EE `sync_records` (`policy_v2`) when vault DEK is unlocked
+      const meta = await resolveDeviceAndProfileMeta(session, deviceId);
       const dek = await getCachedDekBytes();
-      if (dek && session.userId) {
-        const syncRes = await fetch(
-          `${SUPABASE_URL}/rest/v1/sync_records?user_id=eq.${encodeURIComponent(session.userId)}&namespace=eq.policy_v2&record_key=in.(default,master)&deleted=is.false&order=updated_at.desc&limit=5&select=record_key,ciphertext`,
-          { method: "GET", headers },
-        );
-        if (syncRes.ok) {
-          const syncRows = await syncRes.json();
-          if (Array.isArray(syncRows)) {
-            for (const row of syncRows) {
-              const rawCipher = typeof row?.ciphertext === "string" ? row.ciphertext.trim() : "";
-              const recordKey = typeof row?.record_key === "string" ? row.record_key.trim() : "";
-              if (!recordKey || !isEncryptedEnvelope(rawCipher)) continue;
-              try {
-                const decrypted = await decryptRecord(rawCipher, dek, session.userId, recordKey);
-                const parsed = JSON.parse(decrypted) as PolicyPayloadV2;
-                if (parsed && typeof parsed === "object") {
-                  return { payload: parsed, source: "account" };
+
+      if (!dek || !session.userId) {
+        return {
+          payload: null,
+          source: "none",
+          error: "Sync Vault Passphrase is locked. Unlock it to decrypt cloud rules.",
+        };
+      }
+
+      const candidateKeys = resolveRecordKeysForMeta(meta);
+      const inList = candidateKeys.map((k) => encodeURIComponent(k)).join(",");
+      const syncRes = await fetch(
+        `${SUPABASE_URL}/rest/v1/sync_records?user_id=eq.${encodeURIComponent(session.userId)}&namespace=eq.policy_v2&record_key=in.(${inList})&deleted=is.false&order=updated_at.desc&limit=5&select=record_key,ciphertext,version`,
+        { method: "GET", headers },
+      );
+
+      if (syncRes.ok) {
+        const syncRows = await syncRes.json();
+        if (Array.isArray(syncRows)) {
+          for (const targetKey of candidateKeys) {
+            const row = syncRows.find(
+              (r: any) =>
+                r &&
+                r.record_key === targetKey &&
+                typeof r.ciphertext === "string" &&
+                isEncryptedEnvelope(r.ciphertext.trim()),
+            );
+            if (!row) continue;
+            try {
+              const decrypted = await decryptRecord(row.ciphertext.trim(), dek, session.userId, targetKey);
+              const parsed = JSON.parse(decrypted) as PolicyPayloadV2;
+              if (parsed && typeof parsed === "object") {
+                const scopedPin =
+                  meta.pinScope === "device"
+                    ? meta.devicePinHash
+                    : meta.pinScope === "shared"
+                    ? meta.masterPinHash
+                    : null;
+                if (scopedPin && (scopedPin.startsWith("v3$") || scopedPin.startsWith("v2$"))) {
+                  parsed.masterPinEnabled = true;
+                  parsed.masterPinHash = scopedPin;
+                  parsed.master_pin_enabled = true;
+                  parsed.master_pin_hash = scopedPin;
                 }
-              } catch {
-                // Skip records encrypted with an incompatible key or corrupted envelope
+                const appliedVer = typeof row.version === "number" ? row.version : Date.now();
+                await set("cloudAppliedPolicyVersion", appliedVer);
+                if (meta.deviceId) {
+                  void sendDeviceHeartbeat(
+                    meta.deviceId,
+                    session.accessToken,
+                    appliedVer,
+                    buildAppliedSummary(parsed, Boolean(scopedPin || settings.password)),
+                  );
+                }
+                return {
+                  payload: parsed,
+                  source: meta.policyScope === "custom" ? "device" : "account",
+                };
               }
+            } catch {
+              // Skip unreadable record
             }
           }
         }
       }
 
-      // 2. Direct Device ID fetch (Console Paired or Registered Extension Device)
-      if (deviceId) {
-        const res = await fetch(
-          `${SUPABASE_URL}/rest/v1/devices?id=eq.${encodeURIComponent(deviceId)}&select=id,owner_id,user_id,device_name,is_managed,policy_payload`,
-          { method: "GET", headers },
-        );
-        if (res.ok) {
-          const rows = await res.json();
-          if (Array.isArray(rows) && rows.length > 0) {
-            const dev = rows[0];
-            if (typeof dev.is_managed === "boolean") {
-              await set("isConsoleManaged", dev.is_managed);
-            }
-            const remoteOwner = dev.owner_id || dev.user_id;
-            if (remoteOwner) {
-              await set("pairedOwnerId", String(remoteOwner));
-            }
-            void sendDeviceHeartbeat(deviceId, session.accessToken);
-            if (dev.policy_payload && typeof dev.policy_payload === "object") {
-              return { payload: dev.policy_payload as PolicyPayloadV2, source: "device" };
-            }
-          }
-        }
-      }
-
-      // 3. Signed-in Account Devices fallback
-      if (session.userId) {
-        const devUrl = `${SUPABASE_URL}/rest/v1/devices?or=(user_id.eq.${encodeURIComponent(session.userId)},owner_id.eq.${encodeURIComponent(session.userId)})&select=id,device_name,platform,is_managed,policy_payload&order=last_heartbeat.desc.nullslast`;
-        const devRes = await fetch(devUrl, { method: "GET", headers });
-        if (devRes.ok) {
-          const rows = await devRes.json();
-          if (Array.isArray(rows) && rows.length > 0) {
-            const extRow =
-              rows.find((r: any) => r.platform === "extension" && r.policy_payload) ||
-              rows.find((r: any) => r.policy_payload && Object.keys(r.policy_payload).length > 0) ||
-              rows[0];
-            if (extRow?.id && !deviceId) {
-              await set("cloudDeviceId", String(extRow.id));
-            }
-            if (extRow?.policy_payload && typeof extRow.policy_payload === "object") {
-              return { payload: extRow.policy_payload as PolicyPayloadV2, source: "account" };
-            }
-          }
-        }
+      if (meta.deviceId) {
+        void sendDeviceHeartbeat(meta.deviceId, session.accessToken);
       }
     }
 
-    // 4. Offline resilience fallback to cachedPolicyPayload (MERGE only; FORCE_REPLACE rejects cache source)
     if (isPaired || session?.userId) {
       const cached = await get("cachedPolicyPayload");
       if (cached) {
@@ -1545,7 +1879,7 @@ export async function fetchRemotePolicyPayload(): Promise<{
       return {
         payload: null,
         source: "none",
-        error: "No remote policy payload found yet for this account/device.",
+        error: "No encrypted policy record found yet for this scope.",
       };
     }
 
@@ -1561,7 +1895,12 @@ export async function fetchRemotePolicyPayload(): Promise<{
   }
 }
 
-async function sendDeviceHeartbeat(deviceId: string, bearer: string): Promise<void> {
+async function sendDeviceHeartbeat(
+  deviceId: string,
+  bearer: string,
+  appliedPolicyVersion?: number,
+  appliedSummary?: Record<string, unknown>,
+): Promise<void> {
   if (!bearer || !deviceId) return;
   try {
     const nowIso = new Date().toISOString();
@@ -1578,6 +1917,9 @@ async function sendDeviceHeartbeat(deviceId: string, bearer: string): Promise<vo
         last_seen: nowIso,
         is_online: true,
         platform: "extension",
+        app_version: getExtensionAppVersion(),
+        ...(typeof appliedPolicyVersion === "number" ? { applied_policy_version: appliedPolicyVersion } : {}),
+        ...(appliedSummary ? { applied_summary: appliedSummary } : {}),
       }),
     });
   } catch {
@@ -1655,21 +1997,73 @@ export async function pullCloudPolicy(mode?: ApplyMode): Promise<PolicyPayloadV2
   return payload;
 }
 
+function mergeExtensionLayer1IntoRemote(
+  localPayload: PolicyPayloadV2,
+  remoteBase: PolicyPayloadV2 | null,
+): PolicyPayloadV2 {
+  if (!remoteBase) return localPayload;
+  const remoteSchedules = Array.isArray(remoteBase.schedules) ? remoteBase.schedules : [];
+  const remoteAppSchedules = remoteSchedules.filter(
+    (s) => s && typeof s === "object" && String(s.blockerType || "").toUpperCase() === "APP",
+  );
+  const localBrowserSchedules = Array.isArray(localPayload.schedules)
+    ? localPayload.schedules.filter((s) => String(s.blockerType || "").toUpperCase() !== "APP")
+    : [];
+
+  return {
+    ...remoteBase,
+    schema_version: 2,
+    schema_minor: 1,
+    payload_version: "2.1",
+    updated_at: new Date().toISOString(),
+    // Layer 1 fields owned/updated by Extension
+    blocked_domains: localPayload.blocked_domains ?? [],
+    blocked_keywords: localPayload.blocked_keywords ?? [],
+    blocked_categories: localPayload.blocked_categories ?? [],
+    reel_blocker: localPayload.reel_blocker,
+    focus_mode: {
+      strictness: localPayload.focus_mode?.strictness ?? 0,
+      allow_early_stop: localPayload.focus_mode?.allow_early_stop ?? true,
+      always_whitelisted_apps: Array.isArray(remoteBase.focus_mode?.always_whitelisted_apps)
+        ? remoteBase.focus_mode!.always_whitelisted_apps
+        : localPayload.focus_mode?.always_whitelisted_apps ?? [],
+    },
+    schedules: [...remoteAppSchedules, ...localBrowserSchedules],
+    // Layer 2 (Android-only) & Layer 3 (Desktop-only) preserved verbatim from remote
+    ...(Array.isArray(remoteBase.blocked_apps) ? { blocked_apps: remoteBase.blocked_apps } : {}),
+    ...(remoteBase.named_block_lists ? { named_block_lists: remoteBase.named_block_lists } : {}),
+    ...(Array.isArray(remoteBase.launch_limits) ? { launch_limits: remoteBase.launch_limits } : {}),
+    ...(Array.isArray(remoteBase.unified_rules) ? { unified_rules: remoteBase.unified_rules } : {}),
+    ...(remoteBase.always_on_shields ? { always_on_shields: remoteBase.always_on_shields } : {}),
+    ...(Array.isArray(remoteBase.screen_time_limits) ? { screen_time_limits: remoteBase.screen_time_limits } : {}),
+    ...(typeof remoteBase.global_daily_limit_minutes === "number"
+      ? { global_daily_limit_minutes: remoteBase.global_daily_limit_minutes }
+      : {}),
+    ...(Array.isArray(remoteBase.blocked_desktop_apps)
+      ? { blocked_desktop_apps: remoteBase.blocked_desktop_apps }
+      : {}),
+  };
+}
+
 /**
- * Pushes the user's current local rules, schedules, domains, keywords, and categories to Supabase.
- * Requires an authenticated Supabase JWT and encrypts `sync_records` via AES-256-GCM (never cleartext).
+ * Pushes local Extension rules strictly as E2EE `v1:` envelopes to `public.sync_records`.
+ * Supports `target = 'shared'` (with Layer 2/3 passthrough preservation) or `target = 'device'`.
  */
-export async function pushLocalPolicyToCloud(): Promise<{
+export async function pushLocalPolicyToCloud(
+  target: "device" | "shared" = "shared",
+  pinInput?: string,
+): Promise<{
   success: boolean;
   message: string;
   payload?: PolicyPayloadV2;
 }> {
-  const [settings, session, existingDeviceId, deviceName, isPaired] = await Promise.all([
+  const [settings, session, existingDeviceId, deviceName, isPaired, isManaged] = await Promise.all([
     get("settings"),
     getValidAuthSession(),
     get("cloudDeviceId"),
     get("cloudDeviceName"),
     get("isPairedWithConsole"),
+    get("isConsoleManaged"),
   ]);
 
   if ((settings.accountMode ?? "standalone") === "standalone" && !isPaired && !session) {
@@ -1679,10 +2073,28 @@ export async function pushLocalPolicyToCloud(): Promise<{
     };
   }
 
-  if (!session?.accessToken) {
+  if (!session?.accessToken || !session.userId) {
     return {
       success: false,
       message: "Sign in to your AmniShield Cloud Account before pushing rules to the cloud.",
+    };
+  }
+
+  if (isManaged && settings.password) {
+    const ok = pinInput ? await verifyPassword(pinInput, settings.password) : false;
+    if (!ok) {
+      return {
+        success: false,
+        message: "Supervised device requires valid PIN verification before pushing policy changes.",
+      };
+    }
+  }
+
+  const dek = await getCachedDekBytes();
+  if (!dek) {
+    return {
+      success: false,
+      message: "Unlock your Sync Vault Passphrase before pushing encrypted rules.",
     };
   }
 
@@ -1691,81 +2103,125 @@ export async function pushLocalPolicyToCloud(): Promise<{
     deviceId = await ensureExtensionDeviceForSession(session);
   }
 
-  const payload = await exportLocalPolicyPayload();
+  const meta = await resolveDeviceAndProfileMeta(session, deviceId);
+  const localPayload = await exportLocalPolicyPayload();
+  const headers: Record<string, string> = {
+    apikey: SUPABASE_ANON_KEY,
+    Authorization: `Bearer ${session.accessToken}`,
+  };
+
+  let targetKey = "global";
+  let nextScope: PolicyScopeType = "global";
+  let payloadToUpload = localPayload;
+
+  if (target === "device" && deviceId) {
+    targetKey = `device:${deviceId}`;
+    nextScope = "custom";
+  } else {
+    targetKey = meta.policyScope === "profile" && meta.profileId ? `profile:${meta.profileId}` : "global";
+    nextScope = meta.policyScope === "profile" && meta.profileId ? "profile" : "global";
+    // Fetch & decrypt existing remote record so Android Layer 2 & Desktop Layer 3 fields are preserved untouched
+    let existingRemote: PolicyPayloadV2 | null = null;
+    const lookupKeys = targetKey === "global" ? ["global", "default", "master"] : [targetKey];
+    const inList = lookupKeys.map((k) => encodeURIComponent(k)).join(",");
+    try {
+      const getRes = await fetch(
+        `${SUPABASE_URL}/rest/v1/sync_records?user_id=eq.${encodeURIComponent(session.userId)}&namespace=eq.policy_v2&record_key=in.(${inList})&deleted=is.false&order=updated_at.desc&limit=3&select=record_key,ciphertext`,
+        { method: "GET", headers },
+      );
+      if (getRes.ok) {
+        const rows = await getRes.json();
+        if (Array.isArray(rows)) {
+          for (const lk of lookupKeys) {
+            const match = rows.find((r: any) => r?.record_key === lk && isEncryptedEnvelope(String(r?.ciphertext || "")));
+            if (match) {
+              const dec = await decryptRecord(String(match.ciphertext).trim(), dek, session.userId, lk);
+              existingRemote = JSON.parse(dec) as PolicyPayloadV2;
+              break;
+            }
+          }
+        }
+      }
+    } catch {}
+    payloadToUpload = mergeExtensionLayer1IntoRemote(localPayload, existingRemote);
+  }
+
   const nowIso = new Date().toISOString();
+  const syncVersion = Date.now();
 
   try {
+    const encryptedEnvelope = await encryptRecord(
+      JSON.stringify(payloadToUpload),
+      dek,
+      session.userId,
+      targetKey,
+    );
+
+    const syncRes = await fetch(`${SUPABASE_URL}/rest/v1/sync_records?on_conflict=user_id,namespace,record_key`, {
+      method: "POST",
+      headers: {
+        ...headers,
+        "Content-Type": "application/json",
+        Prefer: "resolution=merge-duplicates,return=minimal",
+      },
+      body: JSON.stringify([
+        {
+          user_id: session.userId,
+          namespace: "policy_v2",
+          record_key: targetKey,
+          device_id: deviceId || "extension",
+          ciphertext: encryptedEnvelope,
+          version: syncVersion,
+          deleted: false,
+          updated_at: nowIso,
+        },
+      ]),
+    });
+
+    if (!syncRes.ok) {
+      return { success: false, message: `Failed to push encrypted sync record (${syncRes.status}).` };
+    }
+
     if (deviceId) {
-      const res = await fetch(`${SUPABASE_URL}/rest/v1/devices?id=eq.${encodeURIComponent(deviceId)}`, {
+      await fetch(`${SUPABASE_URL}/rest/v1/devices?id=eq.${encodeURIComponent(deviceId)}`, {
         method: "PATCH",
         headers: {
-          apikey: SUPABASE_ANON_KEY,
-          Authorization: `Bearer ${session.accessToken}`,
+          ...headers,
           "Content-Type": "application/json",
           Prefer: "return=minimal",
         },
         body: JSON.stringify({
           device_name: deviceName || "AmniShield Browser Extension",
           platform: "extension",
-          policy_payload: payload,
+          policy_scope: nextScope,
+          applied_policy_version: syncVersion,
+          applied_summary: buildAppliedSummary(payloadToUpload, Boolean(settings.password)),
+          app_version: getExtensionAppVersion(),
           last_heartbeat: nowIso,
           last_seen: nowIso,
           is_online: true,
           sync_enabled: true,
         }),
       });
-
-      if (!res.ok) {
-        return { success: false, message: `Failed to push policy to device record (${res.status}).` };
-      }
-    }
-
-    // Strictly require client-side AES-256-GCM E2EE before writing to public.sync_records
-    const dek = await getCachedDekBytes();
-    if (session.userId && dek) {
-      const encryptedEnvelope = await encryptRecord(
-        JSON.stringify(payload),
-        dek,
-        session.userId,
-        "default",
-      );
-      await fetch(`${SUPABASE_URL}/rest/v1/sync_records?on_conflict=user_id,namespace,record_key`, {
-        method: "POST",
-        headers: {
-          apikey: SUPABASE_ANON_KEY,
-          Authorization: `Bearer ${session.accessToken}`,
-          "Content-Type": "application/json",
-          Prefer: "resolution=merge-duplicates,return=minimal",
-        },
-        body: JSON.stringify([
-          {
-            user_id: session.userId,
-            namespace: "policy_v2",
-            record_key: "default",
-            device_id: deviceId || "extension",
-            ciphertext: encryptedEnvelope,
-            version: Date.now(),
-            deleted: false,
-          },
-        ]),
-      }).catch(() => {});
     }
 
     await Promise.all([
-      set("cachedPolicyPayload", payload),
+      set("cloudPolicyScope", nextScope),
+      set("cloudAppliedPolicyVersion", syncVersion),
+      set("cachedPolicyPayload", payloadToUpload),
       set("lastPolicySyncTimestamp", Date.now()),
       set("lastSyncError", ""),
     ]);
 
     return {
       success: true,
-      payload,
-      message: `Pushed ${payload.blocked_domains?.length ?? 0} domains, ${payload.blocked_keywords?.length ?? 0} keywords, and ${Array.isArray(payload.schedules) ? payload.schedules.length : 0} schedules to Cloud.`,
+      payload: payloadToUpload,
+      message: `Encrypted & pushed ${payloadToUpload.blocked_domains?.length ?? 0} domains, ${payloadToUpload.blocked_keywords?.length ?? 0} keywords to ${target === "device" ? "Custom Device Policy" : "Shared Policy"}.`,
     };
   } catch (err: any) {
     return {
       success: false,
-      message: err?.message || "Network error while pushing policy to Cloud.",
+      message: err?.message || "Network error while pushing encrypted policy to Cloud.",
     };
   }
 }
@@ -1791,6 +2247,13 @@ export async function getCloudSyncStatus(): Promise<CloudSyncStatus> {
     pairedOwnerId,
     isPaired,
     isManaged,
+    policyScope,
+    profileId,
+    profileName,
+    pinScope,
+    appliedPolicyVersion,
+    maxDevices,
+    dekB64,
     lastSyncedAt,
     syncError,
     preSyncSnapshot,
@@ -1802,6 +2265,13 @@ export async function getCloudSyncStatus(): Promise<CloudSyncStatus> {
     get("pairedOwnerId"),
     get("isPairedWithConsole"),
     get("isConsoleManaged"),
+    get("cloudPolicyScope"),
+    get("cloudProfileId"),
+    get("cloudProfileName"),
+    get("cloudPinScope"),
+    get("cloudAppliedPolicyVersion"),
+    get("cloudMaxDevices"),
+    get("syncVaultDekB64"),
     get("lastPolicySyncTimestamp"),
     get("lastSyncError"),
     get("preSyncSnapshot"),
@@ -1814,11 +2284,20 @@ export async function getCloudSyncStatus(): Promise<CloudSyncStatus> {
     ? "personal_cloud"
     : "standalone";
 
+  const resolvedMax = maxDevices || getMaxDevicesForPlan(settings.userProfile?.isPremium);
+
   return {
     mode,
     isLoggedIn,
     isPairedWithConsole: Boolean(isPaired),
     isConsoleManaged: Boolean(isManaged),
+    policyScope: policyScope || "global",
+    profileId: profileId || undefined,
+    profileName: profileName || undefined,
+    pinScope: pinScope || "shared",
+    appliedPolicyVersion: appliedPolicyVersion || undefined,
+    maxDevices: resolvedMax,
+    vaultUnlocked: Boolean(dekB64 && dekB64.length > 10),
     userEmail: session?.email,
     userId: session?.userId,
     ownerId: session?.userId || pairedOwnerId || undefined,

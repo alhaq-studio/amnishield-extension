@@ -406,6 +406,171 @@ await (async () => {
   assert.strictEqual(exported.masterPinEnabled, true);
   assert.strictEqual(exported.masterPinHash, "v2$testsalt$testhash");
 
+  // Enabled on-open / usage / time Extension Local Groups export domains, path/keyword matchers, and schedules cleanly
+  const { newGroup } = await import("../src/lib/types");
+  const prevGroupsSettings = await get("settings");
+  const prevDomains = await get("blockedDomains");
+  const prevGuardianDomains = await get("guardianCustomDomains");
+  await set("blockedDomains", []);
+  await set("guardianCustomDomains", []);
+
+  const alwaysGroup = {
+    ...newGroup("Always Block Group"),
+    id: "grp_always_1",
+    enabled: true,
+    mode: "on-open" as const,
+    matchers: ["https://www.reddit.com/", "youtube.com/shorts", "lootbox", "r:tiktok\\.com/@.*", "*.clips.tv"],
+  };
+  const usageGroup = {
+    ...newGroup("Daily Streaming Limit"),
+    id: "grp_usage_1",
+    enabled: true,
+    mode: "usage" as const,
+    matchers: ["https://www.twitch.tv:443/", "gaming-stream", "twitch.tv/clips"],
+  };
+  const disabledGroup = {
+    ...newGroup("Disabled Group"),
+    id: "grp_disabled_1",
+    enabled: false,
+    mode: "on-open" as const,
+    matchers: ["should-not-export.example", "disabled-kw"],
+  };
+  const timeGroup = {
+    ...newGroup("Workday Focus Block"),
+    id: "grp_time_1",
+    enabled: true,
+    mode: "time" as const,
+    matchers: ["news.ycombinator.com", "espn.com"],
+    schedule: {
+      uniform: false,
+      days: [
+        { active: false, limitMinutes: 0, ranges: [] }, // Sun
+        { active: true, limitMinutes: 0, ranges: [{ start: 9 * 60, end: 17 * 60 }] }, // Mon
+        { active: true, limitMinutes: 0, ranges: [{ start: 9 * 60, end: 17 * 60 }] }, // Tue
+        { active: true, limitMinutes: 0, ranges: [{ start: 9 * 60, end: 17 * 60 }] }, // Wed
+        { active: true, limitMinutes: 0, ranges: [{ start: 9 * 60, end: 17 * 60 }] }, // Thu
+        { active: true, limitMinutes: 0, ranges: [{ start: 9 * 60, end: 17 * 60 }] }, // Fri
+        { active: false, limitMinutes: 0, ranges: [] }, // Sat
+      ],
+    },
+  };
+
+  await set("settings", {
+    ...prevGroupsSettings,
+    blockedKeywords: ["existing-kw"],
+    groups: [alwaysGroup, usageGroup, disabledGroup, timeGroup],
+  });
+  const exportedWithGroups = await exportLocalPolicyPayload();
+
+  // Domain vs path/keyword classification & strict isolation
+  assert.ok(exportedWithGroups.blocked_domains?.includes("reddit.com"), "Enabled on-open domain must export");
+  assert.ok(exportedWithGroups.blocked_domains?.includes("twitch.tv"), "Enabled usage URL must normalize to domain");
+  assert.strictEqual(exportedWithGroups.blocked_domains?.includes("should-not-export.example"), false, "Disabled group must not export");
+  assert.strictEqual(exportedWithGroups.blocked_domains?.includes("news.ycombinator.com"), false, "Time-mode domain must export as schedule, not flat domain");
+  assert.strictEqual(exportedWithGroups.blocked_domains?.includes("lootbox"), false, "Keyword must never leak into blocked_domains");
+  assert.strictEqual(exportedWithGroups.blocked_domains?.includes("r:tiktok\\.com/@.*"), false, "Regex must never leak into blocked_domains");
+
+  assert.ok(exportedWithGroups.blocked_keywords?.includes("youtube.com/shorts"), "Path matcher must export to keywords");
+  assert.ok(exportedWithGroups.blocked_keywords?.includes("lootbox"), "Keyword matcher must export to keywords");
+  assert.ok(exportedWithGroups.blocked_keywords?.includes("r:tiktok\\.com/@.*"), "Regex matcher must export to keywords");
+  assert.ok(exportedWithGroups.blocked_keywords?.includes("*.clips.tv"), "Wildcard matcher must export to keywords");
+  assert.ok(exportedWithGroups.blocked_keywords?.includes("gaming-stream"), "Word matcher must export to keywords");
+  assert.ok(exportedWithGroups.blocked_keywords?.includes("twitch.tv/clips"), "Usage path matcher must export to keywords");
+  assert.strictEqual(exportedWithGroups.blocked_keywords?.includes("reddit.com"), false, "Domain must never leak into blocked_keywords");
+  assert.strictEqual(exportedWithGroups.blocked_keywords?.includes("disabled-kw"), false, "Disabled keyword must not export");
+
+  // Time-mode group exported into PolicyScheduleRule with canonical 1=Sun..7=Sat Mon..Fri [2..6]
+  const exportedTimeSched = Array.isArray(exportedWithGroups.schedules)
+    ? exportedWithGroups.schedules.find((s) => s.id === "grp_time_1")
+    : undefined;
+  assert.ok(exportedTimeSched, "Time-mode group must export into schedules");
+  assert.deepStrictEqual(exportedTimeSched!.selectedDays, [2, 3, 4, 5, 6]);
+  assert.strictEqual(exportedTimeSched!.startMinute, 540);
+  assert.strictEqual(exportedTimeSched!.endMinute, 1020);
+  assert.strictEqual(exportedTimeSched!.recurrence, "WEEKLY");
+  assert.deepStrictEqual(exportedTimeSched!.targetWebsites, ["news.ycombinator.com", "espn.com"]);
+
+  // Full Layer 2 & Layer 3 passthrough preservation across applyPolicyPayload -> exportLocalPolicyPayload
+  await set("settings", { ...(await get("settings")), groups: [] });
+  const fullLayeredPayload: import("../src/lib/types").PolicyPayloadV2 = {
+    schema_version: 2,
+    schema_minor: 1,
+    payload_version: "2.1",
+    blocked_domains: ["isolated-domain.example"],
+    blocked_keywords: ["isolated-keyword"],
+    blocked_categories: ["gambling"],
+    focus_mode: {
+      strictness: 2,
+      allow_early_stop: false,
+      always_whitelisted_apps: ["com.whatsapp", "com.android.dialer"],
+    },
+    unified_rules: [
+      { id: "ur-1", name: "Social Detox", mode: "USAGE", dailyLimitMinutes: 30, targets: ["com.instagram.android"] },
+    ],
+    always_on_shields: {
+      antiUninstall: { enabled: true, lockLevel: "PIN" },
+      nsfwShield: { enabled: true },
+    },
+    blocked_apps: ["com.zhiliaoapp.musically", "com.reddit.frontpage"],
+    named_block_lists: {
+      "Distracting Apps": ["com.twitter.android", "com.snapchat.android"],
+    },
+    launch_limits: [
+      { id: "ll-1", packageName: "com.reddit.frontpage", maxLaunches: 5, timePeriod: "DAILY", dayOfWeek: null, isEnabled: true },
+    ],
+    screen_time_limits: [
+      { id: "st-1", packageName: "com.youtube.android", limitMinutes: 45 },
+    ],
+    blocked_desktop_apps: ["steam.exe", "discord.exe"],
+  };
+  await applyPolicyPayload(fullLayeredPayload, "FORCE_REPLACE", "account");
+  const roundTripFull = await exportLocalPolicyPayload();
+  assert.deepStrictEqual(roundTripFull.blocked_domains, ["isolated-domain.example"]);
+  assert.deepStrictEqual(roundTripFull.blocked_keywords, ["isolated-keyword"]);
+  assert.deepStrictEqual(roundTripFull.unified_rules, fullLayeredPayload.unified_rules);
+  assert.deepStrictEqual(roundTripFull.always_on_shields, fullLayeredPayload.always_on_shields);
+  assert.deepStrictEqual(roundTripFull.blocked_apps, fullLayeredPayload.blocked_apps);
+  assert.deepStrictEqual(roundTripFull.named_block_lists, fullLayeredPayload.named_block_lists);
+  assert.deepStrictEqual(roundTripFull.launch_limits, fullLayeredPayload.launch_limits);
+  assert.deepStrictEqual(roundTripFull.screen_time_limits, fullLayeredPayload.screen_time_limits);
+  assert.deepStrictEqual(roundTripFull.focus_mode?.always_whitelisted_apps, ["com.whatsapp", "com.android.dialer"]);
+  assert.deepStrictEqual(roundTripFull.blocked_desktop_apps, ["steam.exe", "discord.exe"]);
+
+  // Verify blocked_domains vs blocked_keywords isolation inside evaluate()
+  const isolatedSettings = await get("settings");
+  const isolatedDomains = await get("blockedDomains");
+  assert.strictEqual(
+    evaluate(
+      baseEvalInput("https://docs.example.org/notes/isolated-domain.example", isolatedSettings, {
+        guardianDomains: isolatedDomains,
+      }),
+    ).blocked,
+    false,
+    "blocked_domains must NOT match unrelated URL path strings",
+  );
+  assert.strictEqual(
+    evaluate(
+      baseEvalInput("https://isolated-domain.example/home", isolatedSettings, {
+        guardianDomains: isolatedDomains,
+      }),
+    ).blocked,
+    true,
+    "blocked_domains must block matching domain",
+  );
+  assert.strictEqual(
+    evaluate(
+      baseEvalInput("https://clean.example.org/articles/isolated-keyword", isolatedSettings, {
+        guardianDomains: isolatedDomains,
+      }),
+    ).blocked,
+    true,
+    "blocked_keywords must block matching keyword in URL",
+  );
+
+  await set("settings", prevGroupsSettings);
+  await set("blockedDomains", prevDomains);
+  await set("guardianCustomDomains", prevGuardianDomains);
+
   // Test Standalone Network Gate
   const {
     fetchRemotePolicyPayload,
@@ -541,8 +706,8 @@ await (async () => {
   assert.strictEqual(roundTripped.daily_limit_minutes, undefined, "Deprecated conflated daily_limit_minutes must not be emitted");
   assert.strictEqual(roundTripped.unified_rules?.length, 1);
 
-  // 3. Conflict Resolution: Keep Extension Rules (Option 2) + Authenticated Pairing RPCs + 5-Device Quota Gate
-  assert.strictEqual(MAX_PAIRED_DEVICES, 5);
+  // 3. Conflict Resolution: Keep Extension Rules (Option 2) + Authenticated Pairing RPCs + 2/10-Device Quota Gate
+  assert.strictEqual(MAX_PAIRED_DEVICES, 2);
   assert.strictEqual(ERR_DEVICE_LIMIT_REACHED, "ERR_DEVICE_LIMIT_REACHED");
 
   // Seed an authenticated session (anon access to devices & RPCs is forbidden)
@@ -557,13 +722,21 @@ await (async () => {
   // Mock fetch to simulate Supabase REST & RPC endpoints cleanly without mutating live DB
   const originalFetch = globalThis.fetch;
   let lastSyncRecordCiphertext = "";
+  let returnForceSyncRecord = false;
+  const encryptedForceRec = await encryptRecord(
+    JSON.stringify({
+      schema_version: 2,
+      apply_mode: "FORCE_REPLACE",
+      blocked_domains: ["forced-by-remote.com"],
+    }),
+    dek,
+    "user-quota-123",
+    "global",
+  );
   try {
     const mockDevicesList = [
       { id: "dev-1", platform: "android", pairing_token: null },
       { id: "dev-2", platform: "extension", pairing_token: null },
-      { id: "dev-3", platform: "windows", pairing_token: null },
-      { id: "dev-4", platform: "android", pairing_token: null },
-      { id: "dev-5", platform: "extension", pairing_token: null },
     ];
 
     globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -596,6 +769,18 @@ await (async () => {
           ]),
           { status: 200, headers: { "Content-Type": "application/json" } },
         );
+      }
+      if (urlStr.includes("/rest/v1/profiles") && method === "GET") {
+        return new Response(JSON.stringify([{ id: "user-quota-123", is_premium: false, workspace_mode: "unified" }]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (urlStr.includes("/rest/v1/sync_records") && method === "GET") {
+        const rows = returnForceSyncRecord
+          ? [{ record_key: "global", version: 9999, ciphertext: encryptedForceRec }]
+          : [];
+        return new Response(JSON.stringify(rows), { status: 200, headers: { "Content-Type": "application/json" } });
       }
       if (urlStr.includes("/rest/v1/sync_records") && method === "POST") {
         const parsed = JSON.parse(String(init?.body || "[]"));
@@ -668,10 +853,12 @@ await (async () => {
     assert.strictEqual(claimRes.requiresResolution, true);
 
     // Background pullCloudPolicy honors remote apply_mode === "FORCE_REPLACE" by deferring to conflict prompt + snapshot
+    returnForceSyncRecord = true;
     await set("cloudDeviceId", "apply-mode-force-dev");
     await set("blockedDomains", ["keep-local-until-confirmed.com"]);
     await set("pendingRemotePolicyConflict", null);
     await testPullCloudPolicy();
+    returnForceSyncRecord = false;
     assert.deepStrictEqual(
       await get("blockedDomains"),
       ["keep-local-until-confirmed.com"],
@@ -697,14 +884,14 @@ await (async () => {
       expiresAt: Date.now() + 3600_000,
     });
 
-    // New device attempted pairing when 5/5 are active -> MUST BE REJECTED
+    // New device attempted pairing when 2/2 Free devices are active -> MUST BE REJECTED
     const quotaNew = await checkDeviceQuota("user-quota-123", "new-device-id", "mock-jwt-token");
-    assert.strictEqual(quotaNew.allowed, false, "5/5 active devices must reject new device");
-    assert.strictEqual(quotaNew.activeCount, 5);
-    assert.ok(quotaNew.message?.includes("Device limit reached (5/5 active devices)"));
+    assert.strictEqual(quotaNew.allowed, false, "2/2 active Free devices must reject new device");
+    assert.strictEqual(quotaNew.activeCount, 2);
+    assert.ok(quotaNew.message?.includes("Device limit reached (2/2 active devices)"));
 
     // Existing device re-pairing -> MUST BE ALLOWED (Idempotent)
-    const quotaExisting = await checkDeviceQuota("user-quota-123", "dev-3", "mock-jwt-token");
+    const quotaExisting = await checkDeviceQuota("user-quota-123", "dev-2", "mock-jwt-token");
     assert.strictEqual(quotaExisting.allowed, true, "Existing device ID must allow re-pairing (idempotency)");
   } finally {
     globalThis.fetch = originalFetch;

@@ -28,6 +28,7 @@ export interface StoreShape {
   guardianDomains: string[];
   guardianCustomDomains: string[];
   guardianIsPremium: boolean;
+  guardianExtensionEnforced: boolean;
   licenseKey: string;
   licensePayload: any;
   adultPackActive: boolean;
@@ -41,6 +42,12 @@ export interface StoreShape {
   pairedOwnerId: string;
   isPairedWithConsole: boolean;
   isConsoleManaged: boolean;
+  cloudPolicyScope: "global" | "profile" | "custom";
+  cloudProfileId: string;
+  cloudProfileName: string;
+  cloudPinScope: "none" | "shared" | "device";
+  cloudAppliedPolicyVersion: number;
+  cloudMaxDevices: number;
   cachedPolicyPayload: PolicyPayloadV2 | null;
   lastPolicySyncTimestamp: number;
   lastRemoteApplyTimestamp: number;
@@ -53,7 +60,7 @@ export interface StoreShape {
 export const DEFAULT_SETTINGS: Settings = {
   groups: [],
   focusGroups: [],
-  harmfulContentEnabled: true,
+  harmfulContentEnabled: false,
   adultContentEnabled: true,
   safeSearchEnabled: true,
   theme: "cosmic",
@@ -65,7 +72,7 @@ export const DEFAULT_SETTINGS: Settings = {
   strictMode: false,
   allowUnblur: true,
   blockedKeywords: [],
-  blockedCategories: ["adult", "harmful"],
+  blockedCategories: ["adult"],
   reelBlocker: defaultReelBlocker(),
   focusModePolicy: defaultFocusModePolicy(),
   policySchedules: [],
@@ -85,9 +92,10 @@ const DEFAULTS: StoreShape = {
   guardianDomains: [],
   guardianCustomDomains: [],
   guardianIsPremium: false,
+  guardianExtensionEnforced: false,
   licenseKey: "",
   licensePayload: null,
-  adultPackActive: false,
+  adultPackActive: true,
   socialPackActive: false,
   blockedDomains: [],
   cloudAuthSession: null,
@@ -97,6 +105,12 @@ const DEFAULTS: StoreShape = {
   pairedOwnerId: "",
   isPairedWithConsole: false,
   isConsoleManaged: false,
+  cloudPolicyScope: "global",
+  cloudProfileId: "",
+  cloudProfileName: "",
+  cloudPinScope: "shared",
+  cloudAppliedPolicyVersion: 0,
+  cloudMaxDevices: 2,
   cachedPolicyPayload: null,
   lastPolicySyncTimestamp: 0,
   lastRemoteApplyTimestamp: 0,
@@ -107,8 +121,27 @@ const DEFAULTS: StoreShape = {
 };
 
 export async function get<K extends keyof StoreShape>(key: K): Promise<StoreShape[K]> {
-  const res = await browser.storage.local.get(key);
-  return (res[key] ?? DEFAULTS[key]) as StoreShape[K];
+  try {
+    const res = await browser.storage.local.get(key);
+    const val = res?.[key];
+    if (val === undefined || val === null) return DEFAULTS[key];
+    if (Array.isArray(DEFAULTS[key]) && !Array.isArray(val)) return DEFAULTS[key];
+    if (key === "settings") {
+      if (typeof val !== "object" || Array.isArray(val)) return DEFAULTS[key];
+      const obj = val as Partial<Settings>;
+      return {
+        ...obj,
+        groups: Array.isArray(obj.groups) ? obj.groups : [],
+        focusGroups: Array.isArray(obj.focusGroups) ? obj.focusGroups : [],
+      } as StoreShape[K];
+    }
+    if (typeof DEFAULTS[key] === "boolean" && typeof val !== "boolean") return DEFAULTS[key];
+    if (typeof DEFAULTS[key] === "number" && (typeof val !== "number" || !Number.isFinite(val))) return DEFAULTS[key];
+    if (typeof DEFAULTS[key] === "string" && typeof val !== "string") return DEFAULTS[key];
+    return val as StoreShape[K];
+  } catch {
+    return DEFAULTS[key];
+  }
 }
 
 export async function set<K extends keyof StoreShape>(key: K, value: StoreShape[K]): Promise<void> {

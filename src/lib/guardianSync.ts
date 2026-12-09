@@ -3,6 +3,8 @@ import { pullCloudPolicy, pushCloudDomains } from "./cloudSync";
 
 export interface GuardianStatus {
   status: "online" | "cloud_synced";
+  service_mode?: string;
+  extension_enforced?: boolean;
   is_premium?: boolean;
   web_filter_enabled?: boolean;
   focus_mode_active?: boolean;
@@ -17,7 +19,17 @@ export interface GuardianStatus {
 
 const GUARDIAN_API_URL = "http://127.0.0.1:48192/status";
 const GUARDIAN_UPDATE_DOMAINS_URL = "http://127.0.0.1:48192/update-domains";
+const GUARDIAN_ENFORCEMENT_URL = "http://127.0.0.1:48192/enforcement";
 const SYNC_TIMEOUT_MS = 2000;
+const ENFORCEMENT_TIMEOUT_MS = 3000;
+
+export async function clearGuardianCache(): Promise<void> {
+  await Promise.all([
+    set("guardianDomains", []),
+    set("guardianCustomDomains", []),
+    set("socialPackActive", false),
+  ]);
+}
 
 /**
  * Silently polls the local AmniShield Windows Guardian HTTP API.
@@ -36,28 +48,27 @@ export async function pollGuardianStatus(): Promise<GuardianStatus | null> {
 
     if (!res.ok) return null;
     const data = (await res.json()) as GuardianStatus;
+    if (!data || typeof data !== "object" || Array.isArray(data)) return null;
 
     if (data.status === "online") {
       data.sync_source = "local_daemon";
+      const updates: Promise<void>[] = [
+        set("socialPackActive", Boolean(data.social_pack_active)),
+        set("guardianCustomDomains", Array.isArray(data.custom_domains) ? data.custom_domains : []),
+        set("guardianDomains", Array.isArray(data.banned_domains) ? data.banned_domains : []),
+      ];
+
+      if (typeof data.extension_enforced === "boolean") {
+        updates.push(set("guardianExtensionEnforced", data.extension_enforced));
+      }
       if (typeof data.is_premium === "boolean") {
-        void set("guardianIsPremium", data.is_premium);
+        updates.push(set("guardianIsPremium", data.is_premium));
       }
-
       if (typeof data.adult_pack_active === "boolean") {
-        void set("adultPackActive", data.adult_pack_active);
+        updates.push(set("adultPackActive", data.adult_pack_active));
       }
 
-      if (typeof data.social_pack_active === "boolean") {
-        void set("socialPackActive", data.social_pack_active);
-      }
-
-      if (Array.isArray(data.custom_domains)) {
-        void set("guardianCustomDomains", data.custom_domains);
-      }
-
-      if (Array.isArray(data.banned_domains)) {
-        void set("guardianDomains", data.banned_domains);
-      }
+      await Promise.all(updates);
     }
 
     return data;
@@ -86,6 +97,8 @@ export async function pollDualSync(): Promise<GuardianStatus | null> {
     if (localStatus) {
       return localStatus;
     }
+  } else if (isStandalone) {
+    await clearGuardianCache();
   }
 
   // In standalone mode, perform zero remote network calls
@@ -120,16 +133,72 @@ export async function pollDualSync(): Promise<GuardianStatus | null> {
  */
 export async function postUpdateDomainsToGuardian(domains: string[]): Promise<boolean> {
   // Try local daemon first
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), SYNC_TIMEOUT_MS);
   try {
     const res = await fetch(GUARDIAN_UPDATE_DOMAINS_URL, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ blocked_domains: domains }),
+      signal: controller.signal,
     });
+    clearTimeout(timer);
     if (res.ok) return true;
   } catch {
+    clearTimeout(timer);
     // Daemon offline, try cloud sync
   }
 
   return await pushCloudDomains(domains);
+}
+
+/**
+ * Enables or disables Windows Guardian browser extension uninstall prevention
+ * via the local 127.0.0.1:48192 Guardian HTTP API.
+ */
+export async function postExtensionEnforcement(
+  enabled: boolean,
+): Promise<{ success: boolean; extension_enforced?: boolean; error?: string }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ENFORCEMENT_TIMEOUT_MS);
+
+  try {
+    const res = await fetch(GUARDIAN_ENFORCEMENT_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled }),
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+
+    const text = await res.text();
+    let data: { success?: boolean; extension_enforced?: boolean; error?: string } = {};
+    try {
+      data = JSON.parse(text);
+    } catch {
+      // Non-JSON response
+    }
+
+    if (!res.ok || !data.success) {
+      return {
+        success: false,
+        error:
+          data.error ||
+          `Guardian returned HTTP ${res.status}. Ensure AmnShield Windows Guardian is updated and running.`,
+      };
+    }
+
+    const enforced = Boolean(data.extension_enforced ?? enabled);
+    await set("guardianExtensionEnforced", enforced);
+    return { success: true, extension_enforced: enforced };
+  } catch (err) {
+    clearTimeout(timer);
+    return {
+      success: false,
+      error:
+        err instanceof Error && err.name === "AbortError"
+          ? "Timed out contacting AmnShield Windows Guardian on 127.0.0.1:48192."
+          : "Could not reach AmnShield Windows Guardian on 127.0.0.1:48192.",
+    };
+  }
 }

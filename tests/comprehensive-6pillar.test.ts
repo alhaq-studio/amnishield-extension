@@ -44,16 +44,27 @@ import {
   ERR_DEVICE_LIMIT_REACHED,
   exportLocalPolicyPayload,
   fetchRemotePolicyPayload,
+  getMaxDevicesForPlan,
+  getValidAuthSession,
   initializeOrUnlockVault,
+  lockSyncVault,
   pullAndApplyCloudPolicy,
   pullCloudPolicy,
   pushLocalPolicyToCloud,
   restorePreSyncRuleSnapshot,
+  sendCloudEmailOtp,
+  signInCloudAccount,
   signOutCloudAccount,
   SUPABASE_ANON_KEY,
   SUPABASE_URL,
+  verifyCloudEmailOtp,
 } from "../src/lib/cloudSync";
-import { pollDualSync } from "../src/lib/guardianSync";
+import {
+  pollDualSync,
+  pollGuardianStatus,
+  postExtensionEnforcement,
+  postUpdateDomainsToGuardian,
+} from "../src/lib/guardianSync";
 import type { PolicyPayloadV2, PolicyScheduleRule, Settings } from "../src/lib/types";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -153,6 +164,34 @@ async function runComprehensive6PillarSuite(): Promise<void> {
     assert.deepStrictEqual(unwrapped, dek);
     const encRec = await encryptRecord(unicodeJson, unwrapped, "unit-user", "default");
     assert.strictEqual(await decryptRecord(encRec, unwrapped, "unit-user", "default"), unicodeJson);
+
+    // Truncated / corrupt / malformed v1:iv:ct envelopes, wrong DEK & cleartext rejection
+    const validParts = encRec.split(":");
+    const shortIv = encodeBase64(new Uint8Array(8));
+    const longIv = encodeBase64(new Uint8Array(16));
+    const shortCt = encodeBase64(new Uint8Array(10));
+    for (const badEnv of [
+      "",
+      "not-an-envelope",
+      '{"schema_version":2}',
+      "v2:AQIDBAUGBwgJCgsM:AAAAAAAAAAAAAAAAAAAAAA==",
+      "v1:onlytwo",
+      "v1:a:b:c",
+      "v1::AAAA",
+      "v1:AQIDBAUGBwgJCgsM:",
+      `v1:${shortIv}:${validParts[2]}`,
+      `v1:${longIv}:${validParts[2]}`,
+      `v1:${validParts[1]}:${shortCt}`,
+      "v1:!!!invalid-b64!!!:!!!invalid-b64!!!",
+    ]) {
+      await assertRejects(
+        () => decryptRecord(badEnv, unwrapped, "unit-user", "default"),
+        `Malformed envelope must reject: ${badEnv.slice(0, 32)}`,
+      );
+    }
+    const wrongDek = generateDek();
+    await assertRejects(() => decryptRecord(encRec, wrongDek, "unit-user", "default"), "Wrong DEK must fail GCM");
+    await assertRejects(() => unwrapDek(wrapped, new Uint8Array(32).fill(9), "unit-user"), "Wrong KEK must fail unwrap");
     passedChecks++;
 
     // 1B. password.ts hashing, constant-time compare, Android standard-Base64 & security answers
@@ -254,8 +293,9 @@ async function runComprehensive6PillarSuite(): Promise<void> {
     const mockVaultTable = new Map<string, any>();
     const mockSyncRecords = new Map<string, any>();
     const mockDevices = new Map<string, any>();
+    let isPremiumMock = false;
     let guardianOnline = true;
-    let activeDeviceCountForQuota = 2;
+    let activeDeviceCountForQuota = 1;
     const validPins = new Set<string>(["615243"]);
 
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -276,6 +316,55 @@ async function runComprehensive6PillarSuite(): Promise<void> {
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
         );
+      }
+
+      // Public Supabase Auth endpoints (/auth/v1/*)
+      if (url.startsWith(`${SUPABASE_URL}/auth/v1/`)) {
+        if (url.includes("/auth/v1/otp")) {
+          return new Response(JSON.stringify({}), { status: 200 });
+        }
+        if (url.includes("/auth/v1/verify")) {
+          const body = JSON.parse(String(init?.body || "{}"));
+          if (body.token === "654321" && body.type === "email") {
+            return new Response(
+              JSON.stringify({
+                access_token: "jwt-otp-session-1",
+                refresh_token: "rt-otp-1",
+                expires_in: 3600,
+                user: { id: "user-ext-1", email: body.email },
+              }),
+              { status: 200 },
+            );
+          }
+          return new Response(JSON.stringify({ error_description: "Invalid OTP" }), { status: 400 });
+        }
+        if (url.includes("/auth/v1/token?grant_type=password")) {
+          const body = JSON.parse(String(init?.body || "{}"));
+          return new Response(
+            JSON.stringify({
+              access_token: "jwt-pw-session-1",
+              refresh_token: "rt-pw-1",
+              expires_in: 3600,
+              user: { id: "user-ext-1", email: body.email },
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.includes("/auth/v1/token?grant_type=refresh_token")) {
+          const body = JSON.parse(String(init?.body || "{}"));
+          if (body.refresh_token === "rt-expired") {
+            return new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400 });
+          }
+          return new Response(
+            JSON.stringify({
+              access_token: "jwt-refreshed-1",
+              refresh_token: "rt-refreshed-1",
+              expires_in: 3600,
+              user: { id: "user-ext-1", email: "ext@amnishield.com" },
+            }),
+            { status: 200 },
+          );
+        }
       }
 
       // Enforce authenticated JWT on all Supabase private endpoints (never anon key as Bearer!)
@@ -304,12 +393,32 @@ async function runComprehensive6PillarSuite(): Promise<void> {
         }
       }
 
+      if (url.includes("/rest/v1/profiles")) {
+        if (method === "GET") {
+          return new Response(
+            JSON.stringify([
+              {
+                id: "user-ext-1",
+                is_premium: isPremiumMock,
+                workspace_mode: isPremiumMock ? "managed" : "unified",
+                guardian_master_pin_hash: null,
+              },
+            ]),
+            { status: 200 },
+          );
+        }
+      }
+
       if (url.includes("/rest/v1/sync_records")) {
         if (method === "GET") {
           const uidMatch = /user_id=eq\.([^&]+)/.exec(url);
           const uid = uidMatch ? decodeURIComponent(uidMatch[1]!) : "";
+          const rkInMatch = /record_key=in\.\(([^)]+)\)/.exec(url);
+          const allowedKeys = rkInMatch
+            ? new Set(rkInMatch[1]!.split(",").map((k) => decodeURIComponent(k)))
+            : null;
           const rows = Array.from(mockSyncRecords.entries())
-            .filter(([k]) => k.startsWith(`${uid}:`))
+            .filter(([k, v]) => k.startsWith(`${uid}:`) && (!allowedKeys || allowedKeys.has(v.record_key)))
             .map(([, v]) => v);
           return new Response(JSON.stringify(rows), { status: 200 });
         }
@@ -324,13 +433,14 @@ async function runComprehensive6PillarSuite(): Promise<void> {
 
       if (url.includes("/rest/v1/rpc/claim_pairing_token")) {
         const body = JSON.parse(String(init?.body || "{}"));
-        if (activeDeviceCountForQuota >= 5) {
+        const maxForTier = isPremiumMock ? 10 : 2;
+        if (activeDeviceCountForQuota >= maxForTier) {
           return new Response(
             JSON.stringify({
               success: false,
               error_code: ERR_DEVICE_LIMIT_REACHED,
-              active_count: 5,
-              message: "Device limit reached (5/5).",
+              active_count: activeDeviceCountForQuota,
+              message: `Device limit reached (${activeDeviceCountForQuota}/${maxForTier}).`,
             }),
             { status: 200 },
           );
@@ -421,16 +531,20 @@ async function runComprehensive6PillarSuite(): Promise<void> {
     const dekB64Device1 = await get("syncVaultDekB64");
     assert.ok(dekB64Device1.length > 20);
 
-    const pushRes = await pushLocalPolicyToCloud();
+    const pushRes = await pushLocalPolicyToCloud("shared");
     assert.strictEqual(pushRes.success, true);
-    const syncRow = mockSyncRecords.get("user-ext-1:policy_v2:default");
-    assert.ok(syncRow, "sync_records entry must be written");
+    const syncRow = mockSyncRecords.get("user-ext-1:policy_v2:global");
+    assert.ok(syncRow, "sync_records policy_v2:global entry must be written");
     assert.strictEqual(isEncryptedEnvelope(syncRow.ciphertext), true);
     assert.strictEqual(syncRow.ciphertext.includes("poker-room.example"), false, "Ciphertext must not leak domains");
+    const syncedDeviceMeta = mockDevices.get("dev-ext-1");
+    assert.ok(syncedDeviceMeta?.applied_summary, "Device metadata must include non-sensitive applied_summary");
+    assert.ok(typeof syncedDeviceMeta?.applied_policy_version === "number");
 
     // Simulate second browser profile: clear DEK & local rules, unlock vault with same passphrase, pull E2EE policy
     guardianOnline = false;
-    await set("syncVaultDekB64", "");
+    await lockSyncVault();
+    assert.strictEqual(await get("syncVaultDekB64"), "", "lockSyncVault must clear cached DEK");
     await set("blockedDomains", ["local-keep-me.example"]);
 
     const wrongVault = await initializeOrUnlockVault("WrongPassphrase999!");
@@ -450,7 +564,7 @@ async function runComprehensive6PillarSuite(): Promise<void> {
     const mergedDomains = await get("blockedDomains");
     assert.ok(mergedDomains.includes("local-keep-me.example") && mergedDomains.includes("poker-room.example"));
 
-    // Pairing PIN claim + replay rejection + 5-device quota enforcement
+    // Pairing PIN claim + replay rejection + dynamic Free (2) vs Pro (10) quota enforcement
     const claimOk = await claimConsolePairingPin("615243", "Work Browser");
     assert.strictEqual(claimOk.success, true);
     assert.strictEqual(claimOk.requiresResolution, true, "Claim must require explicit conflict resolution");
@@ -458,25 +572,222 @@ async function runComprehensive6PillarSuite(): Promise<void> {
     assert.strictEqual(claimReplay.success, false);
     assert.strictEqual(claimReplay.errorCode, "ERR_INVALID_PIN");
 
-    activeDeviceCountForQuota = 5;
-    const quotaCheck = await checkDeviceQuota("user-ext-1");
-    assert.strictEqual(quotaCheck.allowed, false);
+    assert.strictEqual(getMaxDevicesForPlan(false), 2);
+    assert.strictEqual(getMaxDevicesForPlan(true), 10);
+    isPremiumMock = false;
+    activeDeviceCountForQuota = 2;
+    const freeQuotaCheck = await checkDeviceQuota("user-ext-1");
+    assert.strictEqual(freeQuotaCheck.allowed, false);
+    assert.strictEqual(freeQuotaCheck.maxDevices, 2);
     const quotaClaim = await claimConsolePairingPin("999999");
     assert.strictEqual(quotaClaim.success, false);
     assert.strictEqual(quotaClaim.errorCode, ERR_DEVICE_LIMIT_REACHED);
 
-    // Remote background FORCE_REPLACE stages pendingRemotePolicyConflict + snapshot instead of silent wipe
+    isPremiumMock = true;
+    const proQuotaCheckAllowed = await checkDeviceQuota("user-ext-1");
+    assert.strictEqual(proQuotaCheckAllowed.allowed, true);
+    assert.strictEqual(proQuotaCheckAllowed.maxDevices, 10);
+    activeDeviceCountForQuota = 10;
+    const proQuotaCheckFull = await checkDeviceQuota("user-ext-1");
+    assert.strictEqual(proQuotaCheckFull.allowed, false);
+    assert.strictEqual(proQuotaCheckFull.maxDevices, 10);
+
+    // Layer 2 / Layer 3 passthrough preservation + strict_mode must NOT clobber explicit focus_mode
     const dekBytes = decodeBase64(dekB64Device1);
+    const layeredPayload: PolicyPayloadV2 = {
+      schema_version: 2,
+      blocked_domains: ["poker-room.example", "distract-feed.example"],
+      strict_mode: true,
+      focus_mode: { strictness: 0, allow_early_stop: true },
+      always_on_shields: { antiUninstall: true },
+      blocked_apps: ["com.android.example"],
+      blocked_desktop_apps: ["steam.exe"],
+    };
+    await applyPolicyPayload(layeredPayload, "MERGE", "account");
+    assert.strictEqual((await get("settings")).focusModePolicy?.strictness, 0);
+    assert.strictEqual((await get("settings")).focusModePolicy?.allow_early_stop, true);
+    mockSyncRecords.set("user-ext-1:policy_v2:global", {
+      user_id: "user-ext-1",
+      namespace: "policy_v2",
+      record_key: "global",
+      version: 9001,
+      ciphertext: await encryptRecord(JSON.stringify(layeredPayload), dekBytes, "user-ext-1", "global"),
+    });
+    await set("cloudDeviceId", "dev-ext-1");
+    mockDevices.set("dev-ext-1", {
+      id: "dev-ext-1",
+      owner_id: "user-ext-1",
+      policy_scope: "global",
+      pin_scope: "none",
+      is_managed: false,
+    });
+    const sharedPushPreserved = await pushLocalPolicyToCloud("shared");
+    assert.strictEqual(sharedPushPreserved.success, true);
+    const updatedGlobalRec = mockSyncRecords.get("user-ext-1:policy_v2:global");
+    const decryptedAfterPush = JSON.parse(
+      await decryptRecord(updatedGlobalRec.ciphertext, dekBytes, "user-ext-1", "global"),
+    );
+    assert.deepStrictEqual(decryptedAfterPush.always_on_shields, { antiUninstall: true });
+    assert.deepStrictEqual(decryptedAfterPush.blocked_apps, ["com.android.example"]);
+    assert.deepStrictEqual(decryptedAfterPush.blocked_desktop_apps, ["steam.exe"]);
+    assert.strictEqual(decryptedAfterPush.focus_mode?.strictness, 0);
+    assert.strictEqual(decryptedAfterPush.focus_mode?.allow_early_stop, true);
+
+    // Scope isolation check: device assigned to `profile` must pull `profile:<id>`, not `global`
+    mockSyncRecords.set("user-ext-1:policy_v2:profile:kid-1", {
+      user_id: "user-ext-1",
+      namespace: "policy_v2",
+      record_key: "profile:kid-1",
+      version: 9002,
+      ciphertext: await encryptRecord(
+        JSON.stringify({ schema_version: 2, blocked_domains: ["kid-profile-only.example"] }),
+        dekBytes,
+        "user-ext-1",
+        "profile:kid-1",
+      ),
+    });
+    const sharedMasterHash = await hashPassword("112233");
+    const deviceCustomHash = await hashPassword("445566");
+    let mockMasterPinHash: string | null = sharedMasterHash;
+
+    // Override profiles handler briefly via mockDevices + pin_scope checks
+    const prevFetchForScopes = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const url = String(input);
+      if (url.includes("/rest/v1/profiles") && (init?.method || "GET").toUpperCase() === "GET") {
+        return new Response(
+          JSON.stringify([
+            {
+              id: "user-ext-1",
+              is_premium: isPremiumMock,
+              workspace_mode: isPremiumMock ? "managed" : "unified",
+              guardian_master_pin_hash: mockMasterPinHash,
+            },
+          ]),
+          { status: 200 },
+        );
+      }
+      return prevFetchForScopes(input, init);
+    }) as typeof fetch;
+
+    try {
+      // 1) policy_scope='profile' + pin_scope='shared' -> resolves profiles.guardian_master_pin_hash
+      mockDevices.set("dev-ext-1", {
+        id: "dev-ext-1",
+        owner_id: "user-ext-1",
+        policy_scope: "profile",
+        profile_id: "kid-1",
+        pin_scope: "shared",
+        guardian_pin_hash: deviceCustomHash,
+        is_managed: false,
+      });
+      const scopedProfileFetch = await fetchRemotePolicyPayload();
+      assert.deepStrictEqual(scopedProfileFetch.payload?.blocked_domains, ["kid-profile-only.example"]);
+      assert.strictEqual(scopedProfileFetch.payload?.masterPinHash, sharedMasterHash);
+      assert.strictEqual(await verifyPassword("112233", scopedProfileFetch.payload?.masterPinHash ?? ""), true);
+
+      // 2) policy_scope='custom' + pin_scope='device' -> pulls `device:<deviceId>` and resolves devices.guardian_pin_hash
+      mockSyncRecords.set("user-ext-1:policy_v2:device:dev-ext-1", {
+        user_id: "user-ext-1",
+        namespace: "policy_v2",
+        record_key: "device:dev-ext-1",
+        version: 90021,
+        ciphertext: await encryptRecord(
+          JSON.stringify({ schema_version: 2, blocked_domains: ["custom-device-only.example"] }),
+          dekBytes,
+          "user-ext-1",
+          "device:dev-ext-1",
+        ),
+      });
+      mockDevices.set("dev-ext-1", {
+        id: "dev-ext-1",
+        owner_id: "user-ext-1",
+        policy_scope: "custom",
+        profile_id: null,
+        pin_scope: "device",
+        guardian_pin_hash: deviceCustomHash,
+        is_managed: true,
+      });
+      const scopedCustomFetch = await fetchRemotePolicyPayload();
+      assert.strictEqual(scopedCustomFetch.source, "device");
+      assert.deepStrictEqual(scopedCustomFetch.payload?.blocked_domains, ["custom-device-only.example"]);
+      assert.strictEqual(scopedCustomFetch.payload?.masterPinHash, deviceCustomHash);
+      assert.strictEqual(await verifyPassword("445566", scopedCustomFetch.payload?.masterPinHash ?? ""), true);
+
+      // 3) pin_scope='none' -> does NOT inject masterPinHash from profile or device
+      mockDevices.set("dev-ext-1", {
+        id: "dev-ext-1",
+        owner_id: "user-ext-1",
+        policy_scope: "custom",
+        profile_id: null,
+        pin_scope: "none",
+        guardian_pin_hash: deviceCustomHash,
+        is_managed: false,
+      });
+      const scopedNonePinFetch = await fetchRemotePolicyPayload();
+      assert.strictEqual(scopedNonePinFetch.payload?.masterPinHash, undefined);
+
+      // 4) Plaintext PIN hash from server MUST be rejected regardless of pin_scope
+      mockDevices.set("dev-ext-1", {
+        id: "dev-ext-1",
+        owner_id: "user-ext-1",
+        policy_scope: "custom",
+        profile_id: null,
+        pin_scope: "device",
+        guardian_pin_hash: "1234",
+        is_managed: false,
+      });
+      const plaintextPinFetch = await fetchRemotePolicyPayload();
+      assert.strictEqual(plaintextPinFetch.payload?.masterPinHash, undefined);
+
+      // 5) pushLocalPolicyToCloud("device") writes encrypted record under `device:<deviceId>` with matching AAD
+      const prevDomainsForScopeTest = await get("blockedDomains");
+      await set("blockedDomains", ["device-push-only.example"]);
+      const devPushRes = await pushLocalPolicyToCloud("device");
+      assert.strictEqual(devPushRes.success, true);
+      const pushedDevRec = mockSyncRecords.get("user-ext-1:policy_v2:device:dev-ext-1");
+      assert.ok(pushedDevRec && isEncryptedEnvelope(pushedDevRec.ciphertext));
+      const decDevRec = JSON.parse(
+        await decryptRecord(pushedDevRec.ciphertext, dekBytes, "user-ext-1", "device:dev-ext-1"),
+      );
+      assert.ok(decDevRec.blocked_domains.includes("device-push-only.example"));
+      await set("blockedDomains", prevDomainsForScopeTest);
+      await set("cloudPolicyScope", "global");
+
+      // 6) Graceful Pro -> Free downgrade: 4 existing devices remain valid for existing device, 5th new device blocked
+      isPremiumMock = false;
+      activeDeviceCountForQuota = 4;
+      const downgradedExisting = await checkDeviceQuota("user-ext-1", "dev-2");
+      assert.strictEqual(downgradedExisting.allowed, true, "Existing device must remain allowed after Pro lapse");
+      assert.strictEqual(downgradedExisting.maxDevices, 2);
+      const downgradedNew = await checkDeviceQuota("user-ext-1", "dev-new-5");
+      assert.strictEqual(downgradedNew.allowed, false, "New 5th device must be blocked after Pro lapse");
+      activeDeviceCountForQuota = 2;
+      isPremiumMock = true;
+    } finally {
+      globalThis.fetch = prevFetchForScopes;
+    }
+
+    mockDevices.set("dev-ext-1", {
+      id: "dev-ext-1",
+      owner_id: "user-ext-1",
+      policy_scope: "global",
+      pin_scope: "none",
+      is_managed: false,
+    });
+
+    // Remote background FORCE_REPLACE stages pendingRemotePolicyConflict + snapshot instead of silent wipe
     const forcePayload: PolicyPayloadV2 = {
       schema_version: 2,
       apply_mode: "FORCE_REPLACE",
       blocked_domains: ["only-remote.example"],
     };
-    mockSyncRecords.set("user-ext-1:policy_v2:default", {
+    mockSyncRecords.set("user-ext-1:policy_v2:global", {
       user_id: "user-ext-1",
       namespace: "policy_v2",
-      record_key: "default",
-      ciphertext: await encryptRecord(JSON.stringify(forcePayload), dekBytes, "user-ext-1", "default"),
+      record_key: "global",
+      version: 9003,
+      ciphertext: await encryptRecord(JSON.stringify(forcePayload), dekBytes, "user-ext-1", "global"),
     });
     await pullCloudPolicy();
     const conflict = await get("pendingRemotePolicyConflict");
@@ -498,6 +809,143 @@ async function runComprehensive6PillarSuite(): Promise<void> {
     assert.strictEqual(delRes.success, true);
     assert.strictEqual(await get("cloudAuthSession"), null);
     assert.strictEqual(await get("syncVaultDekB64"), "");
+
+    // Auth-to-CloudSync mode transition + Email OTP sign-in + expired session clearing
+    await set("settings", {
+      ...DEFAULT_SETTINGS,
+      accountMode: "standalone",
+      personalCloudSyncEnabled: false,
+      syncRulesEnabled: false,
+    });
+    const pwRes = await signInCloudAccount("ext@amnishield.com", "pw123456");
+    assert.strictEqual(pwRes.success, true);
+    assert.strictEqual((await get("settings")).accountMode, "cloud_sync");
+    assert.strictEqual((await get("settings")).personalCloudSyncEnabled, true);
+
+    await signOutCloudAccount();
+    await set("settings", {
+      ...DEFAULT_SETTINGS,
+      accountMode: "standalone",
+      personalCloudSyncEnabled: false,
+      syncRulesEnabled: false,
+    });
+    const sendOtpRes = await sendCloudEmailOtp("otp@amnishield.com");
+    assert.strictEqual(sendOtpRes.success, true);
+    const verifyOtpRes = await verifyCloudEmailOtp("otp@amnishield.com", "654321");
+    assert.strictEqual(verifyOtpRes.success, true);
+    assert.strictEqual((await get("settings")).accountMode, "cloud_sync");
+    assert.strictEqual((await get("settings")).syncRulesEnabled, true);
+
+    await set("cloudAuthSession", {
+      accessToken: "jwt-stale",
+      refreshToken: "rt-expired",
+      userId: "user-ext-1",
+      email: "ext@amnishield.com",
+      expiresAt: Date.now() - 120_000,
+    });
+    await set("cloudAuthToken", "jwt-stale");
+    assert.strictEqual(await getValidAuthSession(), null, "Revoked/expired refresh must clear session");
+    assert.strictEqual(await get("cloudAuthSession"), null);
+    assert.strictEqual(await get("cloudAuthToken"), "");
+
+    // 2C. Simulated HTTP 401/429/500 & 127.0.0.1:48192 Companion Failures (timeout, malformed JSON, invalid origin 403)
+    await set("cloudAuthSession", {
+      accessToken: "jwt-ext-session-1",
+      refreshToken: "rt-ext-1",
+      userId: "user-ext-1",
+      email: "ext@amnishield.com",
+      expiresAt: Date.now() + 3_600_000,
+    });
+    await set("syncVaultDekB64", dekB64Device1);
+    await set("cachedPolicyPayload", { schema_version: 2, blocked_domains: ["cached-fallback.example"] });
+    await set("settings", {
+      ...DEFAULT_SETTINGS,
+      accountMode: "cloud_sync",
+      personalCloudSyncEnabled: true,
+      syncRulesEnabled: true,
+    });
+
+    for (const statusCode of [401, 429, 500]) {
+      globalThis.fetch = (async (input: RequestInfo | URL): Promise<Response> => {
+        const url = String(input);
+        if (url.startsWith("http://127.0.0.1:48192")) {
+          if (statusCode === 401) {
+            return new Response(JSON.stringify({ error: "Forbidden origin" }), { status: 403 });
+          }
+          if (statusCode === 429) {
+            return new Response("not-valid-json{{{", { status: 200 });
+          }
+          return new Response("Internal Server Error", { status: 500 });
+        }
+        return new Response(JSON.stringify({ error: `Simulated HTTP ${statusCode}` }), { status: statusCode });
+      }) as typeof fetch;
+
+      assert.strictEqual(await pollGuardianStatus(), null, `Companion HTTP/JSON failure (${statusCode}) must return null`);
+      const enforceFail = await postExtensionEnforcement(true);
+      assert.strictEqual(enforceFail.success, false, `Enforcement failure (${statusCode}) must return success=false`);
+
+      const fallbackFetch = await fetchRemotePolicyPayload();
+      assert.strictEqual(fallbackFetch.source, "cache", `HTTP ${statusCode} must fall back to cachedPolicyPayload`);
+      assert.deepStrictEqual(fallbackFetch.payload?.blocked_domains, ["cached-fallback.example"]);
+
+      const forceFailClosed = await pullAndApplyCloudPolicy("FORCE_REPLACE");
+      assert.strictEqual(forceFailClosed.success, false, `FORCE_REPLACE must fail closed on HTTP ${statusCode} cache fallback`);
+
+      const pushFail = await pushLocalPolicyToCloud("shared");
+      assert.strictEqual(pushFail.success, false, `pushLocalPolicyToCloud must fail cleanly on HTTP ${statusCode}`);
+    }
+
+    // Companion AbortError timeout + fallback to Cloud Sync on pollDualSync & postUpdateDomainsToGuardian
+    globalThis.fetch = (async (input: RequestInfo | URL): Promise<Response> => {
+      const url = String(input);
+      if (url.startsWith("http://127.0.0.1:48192")) {
+        const abortErr = new Error("The operation was aborted");
+        abortErr.name = "AbortError";
+        throw abortErr;
+      }
+      if (url.includes("/rest/v1/sync_records") && url.includes("select=")) {
+        return new Response(
+          JSON.stringify([
+            {
+              record_key: "global",
+              version: 9999,
+              ciphertext: await encryptRecord(
+                JSON.stringify({ schema_version: 2, blocked_domains: ["cloud-after-timeout.example"] }),
+                dekBytes,
+                "user-ext-1",
+                "global",
+              ),
+            },
+          ]),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/rest/v1/sync_records")) {
+        return new Response(null, { status: 201 });
+      }
+      if (url.includes("/rest/v1/devices")) {
+        return new Response(JSON.stringify([{ id: "dev-ext-1", policy_scope: "global", pin_scope: "none" }]), { status: 200 });
+      }
+      if (url.includes("/rest/v1/profiles")) {
+        return new Response(JSON.stringify([{ id: "user-ext-1", is_premium: false }]), { status: 200 });
+      }
+      return new Response("[]", { status: 200 });
+    }) as typeof fetch;
+
+    const enfTimeout = await postExtensionEnforcement(true);
+    assert.strictEqual(enfTimeout.success, false);
+    assert.ok(enfTimeout.error?.includes("Timed out"));
+
+    const dualAfterTimeout = await pollDualSync();
+    assert.strictEqual(dualAfterTimeout?.status, "cloud_synced");
+    assert.ok(dualAfterTimeout?.custom_domains?.includes("cloud-after-timeout.example"));
+
+    const pushedFallback = await postUpdateDomainsToGuardian(["after-daemon-timeout.example"]);
+    assert.strictEqual(pushedFallback, true, "postUpdateDomainsToGuardian must fall back to cloud push on daemon timeout");
+
+    // Companion returning HTTP 200 with JSON null/array must not crash pollGuardianStatus
+    globalThis.fetch = (async () => new Response("null", { status: 200 })) as typeof fetch;
+    assert.strictEqual(await pollGuardianStatus(), null);
     passedChecks++;
   } finally {
     globalThis.fetch = originalFetch;
@@ -882,6 +1330,38 @@ async function runComprehensive6PillarSuite(): Promise<void> {
     assert.strictEqual(unauthClaim.success, false);
     const unauthDel = await deleteCloudAccount();
     assert.strictEqual(unauthDel.success, false);
+
+    // 6F. Corrupt local storage resilience
+    await resetStorage();
+    await browser.storage.local.set({
+      settings: "corrupt-settings-string",
+      blockedDomains: "not-an-array",
+      guardianCustomDomains: { invalid: true },
+      syncVaultDekB64: "!!!corrupt-base64!!!",
+      preSyncSnapshot: null,
+    });
+    const safeSettings = await get("settings");
+    assert.strictEqual(typeof safeSettings, "object");
+    assert.ok(Array.isArray(safeSettings.groups));
+    assert.ok(Array.isArray(await get("blockedDomains")));
+    assert.strictEqual(await restorePreSyncRuleSnapshot(), false);
+    const corruptApply = await applyPolicyPayload(
+      {
+        schema_version: 2,
+        blocked_domains: [null as unknown as string, 123 as unknown as string, "https://www.clean-recovered.example/p?a=1"],
+      },
+      "MERGE",
+      "account",
+    );
+    assert.strictEqual(corruptApply.success, true);
+    assert.deepStrictEqual(await get("blockedDomains"), ["clean-recovered.example"]);
+
+    // Partial settings object missing groups/focusGroups
+    await browser.storage.local.set({ settings: { strictMode: true } });
+    const partialSettings = await get("settings");
+    assert.ok(Array.isArray(partialSettings.groups));
+    assert.ok(Array.isArray(partialSettings.focusGroups));
+    assert.strictEqual(partialSettings.strictMode, true);
     passedChecks++;
   }
 

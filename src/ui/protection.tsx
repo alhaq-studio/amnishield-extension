@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Toggle, btnPrimary, btnOutline, btnGhost, inputCls, selectCls } from "./components";
-import { hashPassword, hashSecurityAnswer } from "../lib/password";
+import { hashPassword, hashSecurityAnswer, verifyPassword } from "../lib/password";
 import { get } from "../lib/storage";
 import {
   defaultFocusModePolicy,
@@ -11,13 +11,17 @@ import {
 } from "../lib/types";
 import {
   getCloudSyncStatus,
+  initializeOrUnlockVault,
+  lockSyncVault,
   pullAndApplyCloudPolicy,
   pushLocalPolicyToCloud,
   restorePreSyncRuleSnapshot,
+  sendCloudEmailOtp,
   signInCloudAccount,
   signOutCloudAccount,
   signUpCloudAccount,
   unpairConsoleDevice,
+  verifyCloudEmailOtp,
   checkDeviceQuota,
   MAX_PAIRED_DEVICES,
   type ApplyMode,
@@ -26,6 +30,7 @@ import {
 } from "../lib/cloudSync";
 import { PairDeviceModal } from "./PairDeviceModal";
 import { SyncConflictResolutionModal } from "./SyncConflictResolutionModal";
+import { pollGuardianStatus, postExtensionEnforcement } from "../lib/guardianSync";
 
 const AVAILABLE_CATEGORIES: { id: string; label: string }[] = [
   { id: "adult", label: "Adult / NSFW" },
@@ -54,16 +59,22 @@ export function ProtectionPanel({
   const [syncStatus, setSyncStatus] = useState<CloudSyncStatus | null>(null);
   const [authEmail, setAuthEmail] = useState("");
   const [authPassword, setAuthPassword] = useState("");
-  const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
+  const [authOtpCode, setAuthOtpCode] = useState("");
+  const [otpSent, setOtpSent] = useState(false);
+  const [authMode, setAuthMode] = useState<"otp" | "signin" | "signup">("otp");
   const [syncBusy, setSyncBusy] = useState(false);
   const [syncBanner, setSyncBanner] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [showPullModal, setShowPullModal] = useState(false);
+  const [showPushChoiceModal, setShowPushChoiceModal] = useState(false);
+  const [pushPinInput, setPushPinInput] = useState("");
+  const [vaultPassphrase, setVaultPassphrase] = useState("");
 
   // Pair & Rule Conflict Resolution Modals
   const [showPairModal, setShowPairModal] = useState(false);
   const [showConflictModal, setShowConflictModal] = useState(false);
   const [pendingPairingResult, setPendingPairingResult] = useState<PairingResult | null>(null);
   const [activeDeviceCount, setActiveDeviceCount] = useState<number>(0);
+  const [maxDevices, setMaxDevices] = useState<number>(MAX_PAIRED_DEVICES);
   const [localBlockedDomains, setLocalBlockedDomains] = useState<string[]>([]);
 
   // Profile Setup State
@@ -81,13 +92,88 @@ export function ProtectionPanel({
   // Keyword Filter input
   const [keywordInput, setKeywordInput] = useState("");
 
+  // Windows Guardian Uninstall Prevention State
+  const [guardianOnline, setGuardianOnline] = useState(false);
+  const [guardianEnforced, setGuardianEnforced] = useState(false);
+  const [guardianChecking, setGuardianChecking] = useState(true);
+  const [guardianBusy, setGuardianBusy] = useState(false);
+  const [guardianFeedback, setGuardianFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
+
+  const refreshGuardianEnforcement = async () => {
+    setGuardianChecking(true);
+    try {
+      const localStatus = await pollGuardianStatus();
+      if (localStatus && localStatus.status === "online") {
+        setGuardianOnline(true);
+        if (typeof localStatus.extension_enforced === "boolean") {
+          setGuardianEnforced(localStatus.extension_enforced);
+        } else {
+          const cached = await get("guardianExtensionEnforced");
+          setGuardianEnforced(Boolean(cached));
+        }
+      } else {
+        setGuardianOnline(false);
+        const cached = await get("guardianExtensionEnforced");
+        setGuardianEnforced(Boolean(cached));
+      }
+    } finally {
+      setGuardianChecking(false);
+    }
+  };
+
+  const handleToggleExtensionEnforcement = async (nextEnabled: boolean) => {
+    setGuardianFeedback(null);
+    if (!guardianOnline) {
+      setGuardianFeedback({
+        type: "error",
+        text: "AmniShield Windows Guardian is not running on this PC.",
+      });
+      return;
+    }
+
+    if (!nextEnabled && settings.password) {
+      const entered = window.prompt("Enter your Settings Password to disable uninstall prevention:");
+      if (!entered || !(await verifyPassword(entered, settings.password))) {
+        setGuardianFeedback({
+          type: "error",
+          text: "Incorrect Settings Password. Uninstall prevention remains locked.",
+        });
+        return;
+      }
+    }
+
+    setGuardianBusy(true);
+    try {
+      const res = await postExtensionEnforcement(nextEnabled);
+      if (res.success) {
+        const applied = Boolean(res.extension_enforced ?? nextEnabled);
+        setGuardianEnforced(applied);
+        setGuardianFeedback({
+          type: "success",
+          text: applied
+            ? "Uninstall prevention enabled. Chrome & Edge policies locked (restart browser if needed to reflect UI lock)."
+            : "Uninstall prevention disabled. Browser extension policies cleared.",
+        });
+      } else {
+        setGuardianFeedback({
+          type: "error",
+          text: res.error || "Failed to update Windows Guardian uninstall prevention.",
+        });
+      }
+    } finally {
+      setGuardianBusy(false);
+    }
+  };
+
   const refreshSyncStatus = async () => {
     const st = await getCloudSyncStatus();
     setSyncStatus(st);
+    setMaxDevices(st.maxDevices || MAX_PAIRED_DEVICES);
     const targetUserId = st.userId || st.ownerId;
     if (targetUserId) {
       const q = await checkDeviceQuota(targetUserId, st.deviceId);
       setActiveDeviceCount(q.activeCount > 0 ? q.activeCount : st.isPairedWithConsole ? 1 : 0);
+      if (q.maxDevices) setMaxDevices(q.maxDevices);
     } else {
       setActiveDeviceCount(st.isPairedWithConsole ? 1 : 0);
     }
@@ -95,6 +181,7 @@ export function ProtectionPanel({
 
   useEffect(() => {
     void refreshSyncStatus();
+    void refreshGuardianEnforcement();
     void get("blockedDomains").then((d) => setLocalBlockedDomains(d ?? []));
     const openPairFromHash = () => {
       if (typeof window !== "undefined" && window.location.hash === "#pair") {
@@ -175,6 +262,29 @@ export function ProtectionPanel({
     setSyncBusy(true);
     setSyncBanner(null);
     try {
+      if (authMode === "otp") {
+        if (!otpSent) {
+          const res = await sendCloudEmailOtp(authEmail);
+          setSyncBanner({ type: res.success ? "success" : "error", text: res.message });
+          if (res.success) {
+            setOtpSent(true);
+          }
+          return;
+        }
+        const res = await verifyCloudEmailOtp(authEmail, authOtpCode);
+        setSyncBanner({ type: res.success ? "success" : "error", text: res.message });
+        if (res.success) {
+          setAuthOtpCode("");
+          setOtpSent(false);
+          const refreshedSettings = await get("settings");
+          if (refreshedSettings) {
+            onChange(refreshedSettings);
+          }
+          await refreshSyncStatus();
+        }
+        return;
+      }
+
       const res =
         authMode === "signin"
           ? await signInCloudAccount(authEmail, authPassword)
@@ -182,6 +292,10 @@ export function ProtectionPanel({
       setSyncBanner({ type: res.success ? "success" : "error", text: res.message });
       if (res.success) {
         setAuthPassword("");
+        const refreshedSettings = await get("settings");
+        if (refreshedSettings) {
+          onChange(refreshedSettings);
+        }
         await refreshSyncStatus();
       }
     } finally {
@@ -212,12 +326,46 @@ export function ProtectionPanel({
   };
 
   const handleUnpair = async () => {
+    if (syncStatus?.isConsoleManaged && settings.password) {
+      const entered = window.prompt("Supervised device: enter Master/Device Lock PIN to unpair:");
+      if (!entered || !(await verifyPassword(entered, settings.password))) {
+        setSyncBanner({ type: "error", text: "Invalid Lock PIN. Unpair cancelled." });
+        return;
+      }
+    }
     setSyncBusy(true);
     setSyncBanner(null);
     try {
       await unpairConsoleDevice();
       await refreshSyncStatus();
-      setSyncBanner({ type: "success", text: "Device unpaired from Admin Console." });
+      setSyncBanner({ type: "success", text: "Device unpaired from Web Sync Hub." });
+    } finally {
+      setSyncBusy(false);
+    }
+  };
+
+  const handleUnlockVaultSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSyncBusy(true);
+    setSyncBanner(null);
+    try {
+      const res = await initializeOrUnlockVault(vaultPassphrase);
+      setSyncBanner({ type: res.success ? "success" : "error", text: res.message });
+      if (res.success) {
+        setVaultPassphrase("");
+        await refreshSyncStatus();
+      }
+    } finally {
+      setSyncBusy(false);
+    }
+  };
+
+  const handleLockVault = async () => {
+    setSyncBusy(true);
+    try {
+      await lockSyncVault();
+      await refreshSyncStatus();
+      setSyncBanner({ type: "success", text: "Sync Vault locked. Passphrase key cleared from storage." });
     } finally {
       setSyncBusy(false);
     }
@@ -239,15 +387,17 @@ export function ProtectionPanel({
     }
   };
 
-  const handlePushToCloud = async () => {
+  const handlePushTarget = async (target: "shared" | "device") => {
+    setShowPushChoiceModal(false);
     setSyncBusy(true);
     setSyncBanner(null);
     try {
-      const res = await pushLocalPolicyToCloud();
+      const res = await pushLocalPolicyToCloud(target, pushPinInput || undefined);
       setSyncBanner({
         type: res.success ? "success" : "error",
         text: res.message,
       });
+      setPushPinInput("");
       await refreshSyncStatus();
     } finally {
       setSyncBusy(false);
@@ -332,6 +482,64 @@ export function ProtectionPanel({
 
   return (
     <div className="flex flex-col gap-6">
+      {/* Explicit Push Target Choice Modal */}
+      {showPushChoiceModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="push-choice-modal-title"
+        >
+          <div className="card w-full max-w-md p-6 flex flex-col gap-4 border border-line shadow-2xl">
+            <h3 id="push-choice-modal-title" className="font-semibold text-base text-ink">
+              Push Local Browser Rules to Cloud
+            </h3>
+            <p className="text-xs text-muted leading-relaxed">
+              Choose whether to merge your browser rules into the Shared Policy (preserving Android-only &amp; Desktop
+              rules untouched) or save a Custom Override for this browser only.
+            </p>
+            {syncStatus?.isConsoleManaged && settings.password && (
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-medium text-ink">Supervised Lock PIN Required</label>
+                <input
+                  type="password"
+                  placeholder="Enter Lock PIN..."
+                  value={pushPinInput}
+                  onChange={(e) => setPushPinInput(e.target.value)}
+                  className={inputCls}
+                />
+              </div>
+            )}
+            <div className="flex flex-col gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => void handlePushTarget("shared")}
+                className={`${btnPrimary} w-full justify-center`}
+              >
+                Push to Shared Policy (All Inheriting Devices)
+              </button>
+              <button
+                type="button"
+                onClick={() => void handlePushTarget("device")}
+                className={`${btnOutline} w-full justify-center`}
+              >
+                Save as Custom Rules for This Browser Only
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowPushChoiceModal(false);
+                  setPushPinInput("");
+                }}
+                className={`${btnGhost} py-1.5 text-center`}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Warning / Confirmation Modal for Pull / Force Apply Remote Rules */}
       {showPullModal && (
         <div
@@ -486,34 +694,106 @@ export function ProtectionPanel({
           </button>
         </div>
 
-        {/* Live Sync Metadata Summary */}
+        {/* Unified Sync Status Header */}
         <div className="rounded-xl bg-surface-2/60 border border-line p-3.5 text-xs flex flex-col gap-1.5">
-          <div className="flex items-center justify-between">
-            <span className="text-muted">Sync Mode:</span>
-            <span className="font-medium text-ink">{statusBadgeLabel}</span>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-muted">Device Name:</span>
+            <span className="font-semibold text-ink truncate max-w-[210px]">{syncStatus?.deviceName || "AmniShield Browser Extension"}</span>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-muted">Active Scope:</span>
+            <span className="font-semibold text-ink">
+              {syncStatus?.policyScope === "custom"
+                ? "Custom Device Policy"
+                : syncStatus?.policyScope === "profile"
+                ? `Profile: ${syncStatus.profileName || "Assigned"}`
+                : "Following: Shared Policy"}
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-muted">Supervision &amp; PIN Mode:</span>
+            <span className="font-medium text-ink">
+              {syncStatus?.isConsoleManaged ? "Supervised" : "Self-Managed"} &bull;{" "}
+              {syncStatus?.pinScope === "device"
+                ? "Device PIN"
+                : syncStatus?.pinScope === "none"
+                ? "No PIN"
+                : "Shared PIN"}
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-muted">Last Applied Version:</span>
+            <span className="font-mono text-ink">
+              {syncStatus?.appliedPolicyVersion ? `v${syncStatus.appliedPolicyVersion}` : "Pending Sync"}
+            </span>
           </div>
           {(syncStatus?.userEmail || settings.userProfile?.email) && (
             <div className="flex items-center justify-between">
-              <span className="text-muted">Account:</span>
-              <span className="font-mono text-ink">{syncStatus?.userEmail || settings.userProfile?.email}</span>
+              <span className="text-muted">
+                {syncStatus?.isLoggedIn ? "Cloud Account:" : "Local profile email (not signed in):"}
+              </span>
+              <span className="font-mono text-ink">
+                {syncStatus?.isLoggedIn ? syncStatus.userEmail : settings.userProfile?.email}
+              </span>
             </div>
           )}
-          {syncStatus?.deviceId && (
-            <div className="flex items-center justify-between">
-              <span className="text-muted">Paired Device ID:</span>
-              <span className="font-mono text-ink truncate max-w-[200px]">{syncStatus.deviceId}</span>
+          <div className="flex items-center justify-between pt-1 border-t border-line/60">
+            <span className="text-muted">
+              {syncStatus?.lastSyncedAt ? `Synced ${new Date(syncStatus.lastSyncedAt).toLocaleString()}` : "Never synced"}
+            </span>
+            <a
+              href="https://app.amnishield.com/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-semibold text-accent hover:underline"
+            >
+              Open Web Sync Hub
+            </a>
+          </div>
+        </div>
+
+        {/* E2EE Sync Vault Passphrase Card */}
+        <div className="rounded-xl bg-surface-2/60 border border-line p-4 flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <p className="font-semibold text-xs text-ink">Sync Vault Passphrase (Zero-Knowledge E2EE)</p>
+              <p className="text-[11px] text-muted mt-0.5">
+                Enter once during setup; do not share with the device user. Distinct from Account Sign-In and Lock PIN.
+              </p>
             </div>
-          )}
-          <div className="flex items-center justify-between">
-            <span className="text-muted">Last Policy Sync:</span>
-            <span className="text-ink">
-              {syncStatus?.lastSyncedAt ? new Date(syncStatus.lastSyncedAt).toLocaleString() : "Never synced"}
+            <span
+              className={`px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0 ${
+                syncStatus?.vaultUnlocked
+                  ? "bg-emerald-500/15 text-emerald-500 border-emerald-500/30"
+                  : "bg-amber-500/15 text-amber-500 border-amber-500/30"
+              }`}
+            >
+              {syncStatus?.vaultUnlocked ? "Vault Unlocked" : "Vault Locked"}
             </span>
           </div>
-          <div className="flex items-center justify-between">
-            <span className="text-muted">Active Policy Schedules:</span>
-            <span className="font-semibold text-ink">{(settings.policySchedules ?? []).length}</span>
-          </div>
+          {syncStatus?.vaultUnlocked ? (
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="text-muted">256-bit DEK active for AES-256-GCM policy sync.</span>
+              <button type="button" onClick={() => void handleLockVault()} className={`${btnOutline} text-xs py-1 px-3`}>
+                Lock Vault
+              </button>
+            </div>
+          ) : (
+            <form onSubmit={handleUnlockVaultSubmit} className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="password"
+                placeholder="Sync Vault Passphrase (min 8 chars)..."
+                value={vaultPassphrase}
+                onChange={(e) => setVaultPassphrase(e.target.value)}
+                className={`${inputCls} flex-1`}
+                minLength={8}
+                required
+              />
+              <button type="submit" disabled={syncBusy || !syncStatus?.isLoggedIn} className={`${btnPrimary} text-xs py-1.5 px-3.5 shrink-0`}>
+                Unlock Vault
+              </button>
+            </form>
+          )}
         </div>
 
         {syncBanner && (
@@ -528,83 +808,13 @@ export function ProtectionPanel({
           </div>
         )}
 
-        {/* Primary Action Buttons: Pull / Force Apply, Push to Cloud, Restore Backup */}
-        <div className="flex flex-wrap gap-2.5">
-          <button
-            type="button"
-            disabled={syncBusy}
-            onClick={() => setShowPullModal(true)}
-            className={`${btnPrimary} text-xs`}
-          >
-            Pull / Force Apply Remote Rules
-          </button>
-          <button
-            type="button"
-            disabled={syncBusy}
-            onClick={() => void handlePushToCloud()}
-            className={`${btnOutline} text-xs`}
-          >
-            Push Current Rules to Cloud
-          </button>
-          {syncStatus?.hasPreSyncSnapshot && (
-            <button
-              type="button"
-              disabled={syncBusy}
-              onClick={() => void handleRestoreSnapshot()}
-              className={`${btnOutline} text-xs`}
-              title={
-                syncStatus.preSyncSnapshotTimestamp
-                  ? `Backup saved ${new Date(syncStatus.preSyncSnapshotTimestamp).toLocaleString()}`
-                  : "Restore pre-sync local backup"
-              }
-            >
-              Restore Pre-Sync Local Backup
-            </button>
-          )}
-        </div>
-
-        <hr className="border-line" />
-
-        {/* Device Pairing (QR Code & 6-Digit PIN) */}
-        <div id="pair-section" className="flex flex-col gap-3">
-          <div className="flex items-center justify-between flex-wrap gap-2">
-            <div>
-              <div className="flex items-center gap-2">
-                <p className="font-semibold text-sm">Device Pairing (QR Code &amp; 6-Digit PIN)</p>
-                <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded-full bg-state border border-line text-muted">
-                  Slot usage: {activeDeviceCount} / {MAX_PAIRED_DEVICES}
-                </span>
-              </div>
-              <p className="text-xs text-muted mt-0.5">
-                Pair with your Android Phone or Web Admin Console using symmetric QR code scan or 6-digit PIN.
-              </p>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setShowPairModal(true)}
-                className={`${btnPrimary} text-xs py-1.5 px-3.5`}
-              >
-                Pair Device (QR / PIN)
-              </button>
-              {syncStatus?.isPairedWithConsole && (
-                <button type="button" onClick={() => void handleUnpair()} className={`${btnOutline} text-xs py-1.5 px-3`}>
-                  Unpair
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-
-        <hr className="border-line" />
-
         {/* Cloud Account Sign-In & Profile Setup */}
         <div className="flex flex-col gap-3">
           <div className="flex items-center justify-between">
             <div>
               <p className="font-semibold text-sm">AmniShield Cloud Account &amp; Profile</p>
               <p className="text-xs text-muted mt-0.5">
-                Sign in with your personal AmniShield account to sync rules and profile across devices.
+                Sign in with your personal AmniShield account (Email OTP or Password) to sync rules and pair devices.
               </p>
             </div>
             <button
@@ -627,6 +837,52 @@ export function ProtectionPanel({
             </div>
           ) : (
             <form onSubmit={handleAuthSubmit} className="flex flex-col gap-3">
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMode("otp");
+                    setSyncBanner(null);
+                  }}
+                  className={`px-3 py-1 rounded-full text-xs font-medium border cursor-pointer ${
+                    authMode === "otp"
+                      ? "bg-accent/15 text-accent border-accent/40"
+                      : "bg-surface-2 text-muted border-line hover:text-ink"
+                  }`}
+                >
+                  Email Code (OTP)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMode("signin");
+                    setOtpSent(false);
+                    setSyncBanner(null);
+                  }}
+                  className={`px-3 py-1 rounded-full text-xs font-medium border cursor-pointer ${
+                    authMode === "signin"
+                      ? "bg-accent/15 text-accent border-accent/40"
+                      : "bg-surface-2 text-muted border-line hover:text-ink"
+                  }`}
+                >
+                  Password Sign In
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMode("signup");
+                    setOtpSent(false);
+                    setSyncBanner(null);
+                  }}
+                  className={`px-3 py-1 rounded-full text-xs font-medium border cursor-pointer ${
+                    authMode === "signup"
+                      ? "bg-accent/15 text-accent border-accent/40"
+                      : "bg-surface-2 text-muted border-line hover:text-ink"
+                  }`}
+                >
+                  Create Account
+                </button>
+              </div>
               <div className="flex flex-col sm:flex-row gap-2.5">
                 <input
                   type="email"
@@ -636,26 +892,52 @@ export function ProtectionPanel({
                   className={`${inputCls} flex-1`}
                   required
                 />
-                <input
-                  type="password"
-                  placeholder="Password..."
-                  value={authPassword}
-                  onChange={(e) => setAuthPassword(e.target.value)}
-                  className={`${inputCls} flex-1`}
-                  required
-                />
+                {authMode === "otp" ? (
+                  otpSent && (
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      placeholder="6 to 8-digit code..."
+                      value={authOtpCode}
+                      onChange={(e) => setAuthOtpCode(e.target.value.replace(/\D/g, "").slice(0, 8))}
+                      className={`${inputCls} flex-1`}
+                      required
+                    />
+                  )
+                ) : (
+                  <input
+                    type="password"
+                    placeholder="Password..."
+                    value={authPassword}
+                    onChange={(e) => setAuthPassword(e.target.value)}
+                    className={`${inputCls} flex-1`}
+                    required
+                  />
+                )}
               </div>
               <div className="flex items-center gap-3">
-                <button type="submit" disabled={syncBusy} className={`${btnOutline} text-xs`}>
-                  {authMode === "signin" ? "Sign In" : "Create Account"}
+                <button type="submit" disabled={syncBusy} className={`${btnPrimary} text-xs`}>
+                  {authMode === "otp"
+                    ? otpSent
+                      ? "Verify & Sign In"
+                      : "Send Email Code"
+                    : authMode === "signin"
+                      ? "Sign In"
+                      : "Create Account"}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setAuthMode(authMode === "signin" ? "signup" : "signin")}
-                  className="text-xs text-muted hover:text-ink"
-                >
-                  {authMode === "signin" ? "Need an account? Sign Up" : "Have an account? Sign In"}
-                </button>
+                {authMode === "otp" && otpSent && (
+                  <button
+                    type="button"
+                    disabled={syncBusy}
+                    onClick={() => {
+                      setOtpSent(false);
+                      setAuthOtpCode("");
+                    }}
+                    className="text-xs text-muted hover:text-ink"
+                  >
+                    Resend / Change email
+                  </button>
+                )}
               </div>
             </form>
           )}
@@ -718,6 +1000,82 @@ export function ProtectionPanel({
             </form>
           )}
         </div>
+
+        <hr className="border-line" />
+
+        {/* Device Pairing (QR Code & 6-Digit PIN) */}
+        <div id="pair-section" className="flex flex-col gap-3">
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <div>
+              <div className="flex items-center gap-2">
+                <p className="font-semibold text-sm">Device Pairing (QR Code &amp; 6-Digit PIN)</p>
+                <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded-full bg-state border border-line text-muted">
+                  Slot usage: {activeDeviceCount} / {maxDevices}
+                </span>
+              </div>
+              <p className="text-xs text-muted mt-0.5">
+                Pair with your Android Phone or Web Admin Console using symmetric QR code scan or 6-digit PIN.
+              </p>
+              {!syncStatus?.isLoggedIn && !syncStatus?.isPairedWithConsole && (
+                <p className="text-[11px] text-amber-400 mt-1">
+                  Sign in to your AmniShield Cloud Account above before pairing or syncing with cloud devices.
+                </p>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={syncBusy || (!syncStatus?.isLoggedIn && !syncStatus?.isPairedWithConsole)}
+                onClick={() => setShowPairModal(true)}
+                className={`${btnPrimary} text-xs py-1.5 px-3.5 disabled:opacity-50 disabled:cursor-not-allowed`}
+              >
+                Pair Device (QR / PIN)
+              </button>
+              {syncStatus?.isPairedWithConsole && (
+                <button type="button" onClick={() => void handleUnpair()} className={`${btnOutline} text-xs py-1.5 px-3`}>
+                  Unpair
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <hr className="border-line" />
+
+        {/* Primary Action Buttons: Pull / Force Apply, Push to Cloud, Restore Backup */}
+        <div className="flex flex-wrap gap-2.5">
+          <button
+            type="button"
+            disabled={syncBusy || (!syncStatus?.isLoggedIn && !syncStatus?.isPairedWithConsole)}
+            onClick={() => setShowPullModal(true)}
+            className={`${btnPrimary} text-xs disabled:opacity-50 disabled:cursor-not-allowed`}
+          >
+            Pull / Force Apply Remote Rules
+          </button>
+          <button
+            type="button"
+            disabled={syncBusy || (!syncStatus?.isLoggedIn && !syncStatus?.isPairedWithConsole)}
+            onClick={() => setShowPushChoiceModal(true)}
+            className={`${btnOutline} text-xs disabled:opacity-50 disabled:cursor-not-allowed`}
+          >
+            Push Current Rules to Cloud
+          </button>
+          {syncStatus?.hasPreSyncSnapshot && (
+            <button
+              type="button"
+              disabled={syncBusy}
+              onClick={() => void handleRestoreSnapshot()}
+              className={`${btnOutline} text-xs`}
+              title={
+                syncStatus.preSyncSnapshotTimestamp
+                  ? `Backup saved ${new Date(syncStatus.preSyncSnapshotTimestamp).toLocaleString()}`
+                  : "Restore pre-sync local backup"
+              }
+            >
+              Restore Pre-Sync Local Backup
+            </button>
+          )}
+        </div>
       </section>
 
       {/* Core Faith & Category Filters */}
@@ -769,18 +1127,19 @@ export function ProtectionPanel({
 
         <div className="flex items-center justify-between gap-4">
           <div>
-            <p className="font-semibold text-sm">Strict Mode &amp; Unblur Lock</p>
+            <p className="font-semibold text-sm">Focus Session Lock</p>
             <p className="text-xs text-muted mt-1 leading-normal">
-              Prevents bypassing block overlays and locks active Focus sessions until their timer completes.
+              Prevents exiting active Focus sessions early and enforces hard lock strictness on block screens.
             </p>
           </div>
           <Toggle
-            on={Boolean(settings.strictMode || settings.allowUnblur === false)}
+            on={
+              (settings.focusModePolicy?.strictness ?? 0) >= 1 ||
+              settings.focusModePolicy?.allow_early_stop === false
+            }
             onChange={(v) =>
               onChange({
                 ...settings,
-                strictMode: v,
-                allowUnblur: !v,
                 focusModePolicy: {
                   ...(settings.focusModePolicy ?? defaultFocusModePolicy()),
                   strictness: v ? 1 : 0,
@@ -1046,6 +1405,116 @@ export function ProtectionPanel({
         </div>
       </section>
 
+      {/* Browser Uninstall Prevention (Windows Guardian) */}
+      <section className="card p-6 flex flex-col gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary border border-primary/25">
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                className="h-4 w-4"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+                aria-label="Browser uninstall prevention shield"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={2}
+                  d="M12 3l7 4v5c0 5-3.5 8.5-7 9.5-3.5-1-7-4.5-7-9.5V7l7-4z"
+                />
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={2}
+                  d="M9.5 12.5l1.75 1.75L14.75 10.75"
+                />
+              </svg>
+            </div>
+            <div>
+              <h3 className="font-semibold text-sm">Browser Uninstall Prevention (Windows Guardian)</h3>
+              <p className="text-xs text-muted mt-0.5 leading-normal">
+                Uses system-level Chrome &amp; Edge policy (ExtensionSettings) and disables Incognito/InPrivate &amp;
+                Guest Mode so AmniShield cannot be removed or bypassed.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <span
+              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border ${
+                !guardianOnline
+                  ? "bg-surface-2 text-muted border-line"
+                  : guardianEnforced
+                  ? "bg-emerald-500/15 text-emerald-500 border-emerald-500/30"
+                  : "bg-amber-500/15 text-amber-500 border-amber-500/30"
+              }`}
+            >
+              {guardianChecking
+                ? "Checking..."
+                : !guardianOnline
+                ? "Guardian Offline"
+                : guardianEnforced
+                ? "Locked via Windows Policy"
+                : "Standard Mode"}
+            </span>
+            <button
+              type="button"
+              onClick={() => void refreshGuardianEnforcement()}
+              disabled={guardianChecking || guardianBusy}
+              className={`${btnOutline} text-xs py-1 px-2.5`}
+            >
+              Refresh
+            </button>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between gap-4 rounded-xl bg-surface-2/60 border border-line p-3.5">
+          <div>
+            <p className="font-semibold text-sm">Prevent Extension Removal &amp; Incognito Bypass</p>
+            <p className="text-xs text-muted mt-0.5">
+              {guardianOnline
+                ? guardianEnforced
+                  ? "Active: Managed by AmniShield Windows Guardian service (LocalSystem)."
+                  : "Inactive: Enable to lock AmniShield in Chrome & Edge."
+                : "Requires AmniShield Windows Guardian running on this PC (127.0.0.1:48192)."}
+            </p>
+          </div>
+          <Toggle
+            on={guardianEnforced}
+            disabled={!guardianOnline || guardianBusy || guardianChecking}
+            onChange={(next) => void handleToggleExtensionEnforcement(next)}
+          />
+        </div>
+
+        {!guardianOnline && !guardianChecking && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-surface-2/50 border border-line px-3.5 py-2.5 text-xs text-muted">
+            <span>Windows Guardian service was not detected on localhost.</span>
+            <a
+              href="https://github.com/alhaq-studio/amnishield-windows/releases/latest"
+              target="_blank"
+              rel="noreferrer noopener"
+              className="font-semibold text-primary hover:underline"
+            >
+              Download AmniShield Windows Guardian
+            </a>
+          </div>
+        )}
+
+        {guardianFeedback && (
+          <div
+            className={`rounded-xl p-3 text-xs font-medium border ${
+              guardianFeedback.type === "success"
+                ? "bg-emerald-500/10 text-emerald-500 border-emerald-500/30"
+                : "bg-red-500/10 text-red-400 border-red-500/30"
+            }`}
+          >
+            {guardianFeedback.text}
+          </div>
+        )}
+      </section>
+
       {/* Password Protection Card */}
       <section className="card p-6 flex flex-col gap-4">
         <h3 className="font-semibold text-sm">Settings Password Protection</h3>
@@ -1146,6 +1615,7 @@ export function ProtectionPanel({
         }}
         onPairingComplete={handlePairingSuccess}
         activeDeviceCount={activeDeviceCount}
+        maxDevices={maxDevices}
       />
 
       <SyncConflictResolutionModal

@@ -141,8 +141,12 @@ export interface LegacyScheduleObject {
   days?: Array<number | string>;
 }
 
-export const MAX_PAIRED_DEVICES = 5;
+export const MAX_PAIRED_DEVICES = 2;
+export const MAX_PAIRED_DEVICES_PRO = 10;
 export const ERR_DEVICE_LIMIT_REACHED = "ERR_DEVICE_LIMIT_REACHED";
+
+export type PolicyScopeType = "global" | "profile" | "custom";
+export type PinScopeType = "none" | "shared" | "device";
 
 export interface PolicyPayloadV2 {
   schema_version?: number;
@@ -153,6 +157,7 @@ export interface PolicyPayloadV2 {
   strict_mode?: boolean;
   allow_unblur?: boolean;
   blocked_apps?: string[];
+  blocked_desktop_apps?: string[];
   named_block_lists?: Record<string, string[]>;
   blocked_domains?: string[];
   blocked_keywords?: string[];
@@ -178,6 +183,7 @@ export interface UserProfileConfig {
   displayName?: string;
   bio?: string;
   role?: string;
+  workspaceMode?: "unified" | "managed";
   dailyGoalMinutes?: number;
   isPremium?: boolean;
   licenseKey?: string;
@@ -217,6 +223,7 @@ export interface Settings {
   launchLimits?: LaunchLimitRule[];
   namedBlockLists?: Record<string, string[]>;
   blockedApps?: string[];
+  blockedDesktopApps?: string[];
   unifiedRules?: unknown[];
   alwaysOnShields?: Record<string, unknown>;
   screenTimeLimits?: unknown[];

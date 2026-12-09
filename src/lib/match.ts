@@ -10,8 +10,9 @@ import { domainMatches } from "./url";
 //   r:shorts|reels         raw regex against the url
 const MAX_REGEX_PATTERN_LENGTH = 256;
 const MAX_URL_MATCH_LENGTH = 2048;
-// Reject nested quantifiers such as `(a+)+`, `(.*)*`, `([a-z]+){2,}` and backreferences `\1` that cause catastrophic ReDoS
-const UNSAFE_REDOS_PATTERN = /(\+|\*|\{[0-9,]+\})\??\)\s*(\+|\*|\{[0-9,]+\})|\\[1-9]/;
+// Reject nested quantifiers such as `(a+)+`, `(.*)*`, `([a-z]+){2,}`, quantified alternations `(a|aa)+`, and backreferences `\1` that cause catastrophic ReDoS
+const UNSAFE_REDOS_PATTERN =
+  /(\+|\*|\{[0-9,]+\})\??\)\s*(\+|\*|\{[0-9,]+\})|\([^)]*\|[^)]*\)\??\s*(\+|\*|\{[0-9,]+\})|\\[1-9]/;
 
 export function isSafeUserRegex(expr: string): boolean {
   if (!expr || expr.length > MAX_REGEX_PATTERN_LENGTH) return false;

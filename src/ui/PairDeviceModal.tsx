@@ -15,6 +15,7 @@ interface PairDeviceModalProps {
   onClose: () => void;
   onPairingComplete: (result: PairingResult) => void;
   activeDeviceCount?: number;
+  maxDevices?: number;
 }
 
 export function PairDeviceModal({
@@ -22,6 +23,7 @@ export function PairDeviceModal({
   onClose,
   onPairingComplete,
   activeDeviceCount = 0,
+  maxDevices = MAX_PAIRED_DEVICES,
 }: PairDeviceModalProps) {
   const [activeTab, setActiveTab] = useState<"qr" | "pin">("qr");
 
@@ -62,7 +64,14 @@ export function PairDeviceModal({
         }
       });
     } catch (err: any) {
-      setErrorMessage(err?.message || "Failed to initialize pairing session.");
+      const msg = String(err?.message || "");
+      if (/sign in|signed in|authenticated/i.test(msg)) {
+        setErrorMessage(
+          "Sign in to your AmniShield Cloud Account in Sync & Device Pairing first (using Email Code OTP or Password), then retry pairing.",
+        );
+      } else {
+        setErrorMessage(msg || "Failed to initialize pairing session.");
+      }
     } finally {
       setSessionLoading(false);
     }
@@ -127,7 +136,7 @@ export function PairDeviceModal({
         if (result.errorCode === ERR_DEVICE_LIMIT_REACHED) {
           setErrorMessage(
             result.message ||
-              `Device limit reached (${MAX_PAIRED_DEVICES}/${MAX_PAIRED_DEVICES} active devices). Please remove an existing device before pairing.`,
+              `Device limit reached (${maxDevices}/${maxDevices} active devices). Please remove an existing device before pairing.`,
           );
         } else {
           setErrorMessage(result.message || "Failed to verify pairing PIN.");
@@ -163,7 +172,7 @@ export function PairDeviceModal({
                 Slot usage:
               </span>
               <span className="text-xs font-mono font-semibold px-2 py-0.5 rounded-full bg-state border border-line text-ink">
-                {activeDeviceCount} / {MAX_PAIRED_DEVICES} devices connected
+                {activeDeviceCount} / {maxDevices} devices connected
               </span>
             </div>
           </div>

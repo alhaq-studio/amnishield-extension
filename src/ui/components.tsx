@@ -416,15 +416,25 @@ export function Slider({
   );
 }
 
-export function Toggle({ on, onChange }: { on: boolean; onChange: (v: boolean) => void }) {
+export function Toggle({
+  on,
+  onChange,
+  disabled = false,
+}: {
+  on: boolean;
+  onChange: (v: boolean) => void;
+  disabled?: boolean;
+}) {
   return (
     <button
-      onClick={() => onChange(!on)}
+      type="button"
+      onClick={() => !disabled && onChange(!on)}
+      disabled={disabled}
       role="switch"
       aria-checked={on}
-      className={`relative inline-flex h-6 w-10 shrink-0 items-center rounded-full transition-colors duration-300 cursor-pointer ${
-        on ? "bg-accent" : "bg-surface-2"
-      }`}
+      className={`relative inline-flex h-6 w-10 shrink-0 items-center rounded-full transition-colors duration-300 ${
+        disabled ? "opacity-40 cursor-not-allowed" : "cursor-pointer"
+      } ${on ? "bg-accent" : "bg-surface-2"}`}
     >
       <span
         className={`inline-block h-4 w-4 rounded-full shadow-sm transition-transform duration-300 ease-out ${

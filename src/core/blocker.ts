@@ -296,6 +296,48 @@ function matchesKeywordPolicy(location: SiteLocation, rawKeyword: string): boole
   return new RegExp(`(?:^|[^a-z0-9])${escaped}`, "i").test(fullUrl);
 }
 
+const guardianDomainSetCache = new WeakMap<
+  string[],
+  { length: number; first: string | undefined; last: string | undefined; set: Set<string> }
+>();
+
+function getGuardianDomainSet(guardianDomains: string[]): Set<string> {
+  const len = guardianDomains.length;
+  const first = len > 0 ? guardianDomains[0] : undefined;
+  const last = len > 0 ? guardianDomains[len - 1] : undefined;
+  const cached = guardianDomainSetCache.get(guardianDomains);
+  if (cached && cached.length === len && cached.first === first && cached.last === last) {
+    return cached.set;
+  }
+
+  const set = new Set<string>();
+  for (let i = 0; i < len; i++) {
+    const raw = guardianDomains[i];
+    if (typeof raw !== "string") continue;
+    let cleanD = raw.toLowerCase().trim();
+    if (cleanD.startsWith("http://")) cleanD = cleanD.slice(7);
+    else if (cleanD.startsWith("https://")) cleanD = cleanD.slice(8);
+    if (cleanD.startsWith("www.")) cleanD = cleanD.slice(4);
+    const slashIdx = cleanD.indexOf("/");
+    if (slashIdx >= 0) cleanD = cleanD.slice(0, slashIdx);
+    if (cleanD) set.add(cleanD);
+  }
+  guardianDomainSetCache.set(guardianDomains, { length: len, first, last, set });
+  return set;
+}
+
+function matchesDomainSet(cleanDomain: string, domainSet: Set<string>): boolean {
+  if (domainSet.size === 0 || !cleanDomain) return false;
+  if (domainSet.has(cleanDomain)) return true;
+  let dotIdx = cleanDomain.indexOf(".");
+  while (dotIdx !== -1) {
+    const parent = cleanDomain.slice(dotIdx + 1);
+    if (parent && domainSet.has(parent)) return true;
+    dotIdx = cleanDomain.indexOf(".", dotIdx + 1);
+  }
+  return false;
+}
+
 export function evaluate(input: EvalInput): BlockDecision {
   const {
     location,
@@ -347,10 +389,7 @@ export function evaluate(input: EvalInput): BlockDecision {
   // 0. Synced Windows Guardian & Cloud Blocked Domains (highest priority system block)
   if (!hasWebsiteCheat && guardianDomains && guardianDomains.length > 0) {
     const cleanDomain = location.domain.toLowerCase().replace(/^www\./, "");
-    const isGuardianBlocked = guardianDomains.some((d) => {
-      const cleanD = d.toLowerCase().trim().replace(/^https?:\/\//, "").replace(/^www\./, "").split("/")[0];
-      return Boolean(cleanD) && (cleanDomain === cleanD || cleanDomain.endsWith("." + cleanD));
-    });
+    const isGuardianBlocked = matchesDomainSet(cleanDomain, getGuardianDomainSet(guardianDomains));
     if (isGuardianBlocked) {
       return {
         blocked: true,
