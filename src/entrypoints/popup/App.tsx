@@ -5,6 +5,7 @@ import { UsageView, ErrorBoundary } from "../../ui/components";
 import { FocusQuickControl } from "../../ui/focus";
 import { pollGuardianStatus, type GuardianStatus } from "../../lib/guardianSync";
 import { getCloudSyncStatus, type CloudSyncStatus } from "../../lib/cloudSync";
+import { isAdminPortalEnabled } from "../../lib/featureGates";
 
 async function openOptions(hash = ""): Promise<void> {
   const targetBase = browser.runtime.getURL("/options.html");
@@ -34,8 +35,9 @@ function Header() {
   }, []);
 
   const isLocalOnline = guardianStatus?.status === "online";
-  const isConsoleManaged = cloudStatus?.mode === "console_managed";
-  const isCloudLoggedIn = cloudStatus?.mode === "personal_cloud";
+  const adminPortalEnabled = isAdminPortalEnabled(cloudStatus?.isDeveloperAdmin);
+  const isConsoleManaged = adminPortalEnabled && cloudStatus?.mode === "console_managed";
+  const isCloudLoggedIn = cloudStatus?.mode === "personal_cloud" || (!adminPortalEnabled && cloudStatus?.mode === "console_managed");
   const isSynced = isLocalOnline || isConsoleManaged || isCloudLoggedIn;
 
   const badgeLabel = isLocalOnline

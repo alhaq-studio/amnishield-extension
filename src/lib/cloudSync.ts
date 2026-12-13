@@ -92,6 +92,7 @@ export interface CloudSyncStatus {
   pinScope: PinScopeType;
   appliedPolicyVersion?: number;
   maxDevices: number;
+  isDeveloperAdmin?: boolean;
   vaultUnlocked: boolean;
   userEmail?: string;
   userId?: string;
@@ -861,8 +862,8 @@ async function ensureExtensionDeviceForSession(session: CloudAuthSession): Promi
 
 export async function fetchCloudUserProfile(session: CloudAuthSession): Promise<UserProfileConfig | null> {
   try {
-    const res = await fetch(
-      `${SUPABASE_URL}/rest/v1/profiles?id=eq.${session.userId}&select=id,email,is_premium,role,license_key,workspace_mode,guardian_master_pin_hash`,
+    let res = await fetch(
+      `${SUPABASE_URL}/rest/v1/profiles?id=eq.${session.userId}&select=id,email,is_premium,role,license_key,workspace_mode,guardian_master_pin_hash,is_developer_admin`,
       {
         method: "GET",
         headers: {
@@ -871,6 +872,18 @@ export async function fetchCloudUserProfile(session: CloudAuthSession): Promise<
         },
       },
     );
+    if (res.status === 400) {
+      res = await fetch(
+        `${SUPABASE_URL}/rest/v1/profiles?id=eq.${session.userId}&select=id,email,is_premium,role,license_key,workspace_mode,guardian_master_pin_hash`,
+        {
+          method: "GET",
+          headers: {
+            apikey: SUPABASE_ANON_KEY,
+            Authorization: `Bearer ${session.accessToken}`,
+          },
+        },
+      );
+    }
     if (!res.ok) return null;
     const rows = await res.json();
     if (!Array.isArray(rows) || rows.length === 0) return null;
@@ -879,6 +892,7 @@ export async function fetchCloudUserProfile(session: CloudAuthSession): Promise<
     const settings = await get("settings");
     const existingProfile = settings.userProfile ?? {};
     const isPremium = Boolean(row.is_premium);
+    const isDeveloperAdmin = Boolean(row.is_developer_admin);
     const mergedProfile: UserProfileConfig = {
       ...existingProfile,
       id: row.id || session.userId,
@@ -894,6 +908,7 @@ export async function fetchCloudUserProfile(session: CloudAuthSession): Promise<
     }
     await set("guardianIsPremium", isPremium);
     await set("cloudMaxDevices", getMaxDevicesForPlan(isPremium));
+    await set("cloudIsDeveloperAdmin", isDeveloperAdmin);
 
     await set("settings", { ...settings, userProfile: mergedProfile });
     return mergedProfile;
@@ -1144,6 +1159,7 @@ export async function signOutCloudAccount(): Promise<void> {
   await Promise.all([
     set("cloudAuthSession", null),
     set("cloudAuthToken", ""),
+    set("cloudIsDeveloperAdmin", false),
     set("syncVaultDekB64", ""),
     set("pendingRemotePolicyConflict", null),
   ]);
@@ -2253,6 +2269,7 @@ export async function getCloudSyncStatus(): Promise<CloudSyncStatus> {
     pinScope,
     appliedPolicyVersion,
     maxDevices,
+    isDeveloperAdmin,
     dekB64,
     lastSyncedAt,
     syncError,
@@ -2271,6 +2288,7 @@ export async function getCloudSyncStatus(): Promise<CloudSyncStatus> {
     get("cloudPinScope"),
     get("cloudAppliedPolicyVersion"),
     get("cloudMaxDevices"),
+    get("cloudIsDeveloperAdmin"),
     get("syncVaultDekB64"),
     get("lastPolicySyncTimestamp"),
     get("lastSyncError"),
@@ -2297,6 +2315,7 @@ export async function getCloudSyncStatus(): Promise<CloudSyncStatus> {
     pinScope: pinScope || "shared",
     appliedPolicyVersion: appliedPolicyVersion || undefined,
     maxDevices: resolvedMax,
+    isDeveloperAdmin: Boolean(isDeveloperAdmin),
     vaultUnlocked: Boolean(dekB64 && dekB64.length > 10),
     userEmail: session?.email,
     userId: session?.userId,

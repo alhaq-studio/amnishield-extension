@@ -19,10 +19,8 @@ import {
   DEFAULT_ADULT_KEYWORDS,
   DEFAULT_ADULT_DOMAINS,
   DEFAULT_GAMBLING_DOMAINS,
-  DEFAULT_GAMBLING_KEYWORDS,
   DEFAULT_SOCIAL_DOMAINS,
   DEFAULT_DATING_DOMAINS,
-  DEFAULT_DATING_KEYWORDS,
 } from "./blocklists";
 
 export interface EvalInput {
@@ -110,8 +108,6 @@ function defaultMessage(group: BlockGroup, reason: BlockReason): string {
 
 let harmfulRegex: RegExp | null = null;
 let adultRegex: RegExp | null = null;
-let gamblingRegex: RegExp | null = null;
-let datingRegex: RegExp | null = null;
 
 const STRICT_BOUNDARIES = new Set(["anal", "oral", "jav", "xxx", "lust"]);
 
@@ -137,20 +133,6 @@ function getAdultRegex() {
     adultRegex = buildRegex(DEFAULT_ADULT_KEYWORDS);
   }
   return adultRegex;
-}
-
-function getGamblingRegex() {
-  if (!gamblingRegex) {
-    gamblingRegex = buildRegex(DEFAULT_GAMBLING_KEYWORDS);
-  }
-  return gamblingRegex;
-}
-
-function getDatingRegex() {
-  if (!datingRegex) {
-    datingRegex = buildRegex(DEFAULT_DATING_KEYWORDS);
-  }
-  return datingRegex;
 }
 
 const STRING_DAY_MAP: Record<string, number> = {
@@ -449,7 +431,7 @@ export function evaluate(input: EvalInput): BlockDecision {
     const isGamblingDomain = DEFAULT_GAMBLING_DOMAINS.some(
       (d) => location.domain === d || location.domain.endsWith("." + d),
     );
-    if (isGamblingDomain || getGamblingRegex().test(fullUrl)) {
+    if (isGamblingDomain) {
       return {
         blocked: true,
         source: "group",
@@ -468,7 +450,7 @@ export function evaluate(input: EvalInput): BlockDecision {
     const isDatingDomain = DEFAULT_DATING_DOMAINS.some(
       (d) => location.domain === d || location.domain.endsWith("." + d),
     );
-    if (isDatingDomain || getDatingRegex().test(fullUrl)) {
+    if (isDatingDomain) {
       return {
         blocked: true,
         source: "group",

@@ -49,6 +49,7 @@ The AmniShield Browser Extension is a client-side web content filter and digital
 - **No Remote Telemetry:** The extension contains zero tracking pixels, analytics SDKs, or external logging endpoints.
 - **Zero Data Collection:** Declares `data_collection_permissions: { required: ["none"] }` in browser manifest settings.
 - **Pure Local Verification:** All rule evaluations and regex matching are conducted entirely in memory on the client device.
+- **Developer Admin Portal Gate (`src/lib/featureGates.ts`):** Under Path B (`ADMIN_PORTAL_PUBLIC_ENABLED = false`, `CLOUD_RULE_SYNC_ENABLED = true`), Web Admin Console links (`app.amnishield.com`) and Console Managed labels are hidden for public users unless `profiles.is_developer_admin === true`. All underlying sync/pairing code remains intact for Pass 2 ([`docs/ADMIN_CONSOLE_PLAN.md`](docs/ADMIN_CONSOLE_PLAN.md), [`FEATURE_GATES.md`](FEATURE_GATES.md)).
 
 ---
 

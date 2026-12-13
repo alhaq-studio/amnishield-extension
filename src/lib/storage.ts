@@ -48,6 +48,7 @@ export interface StoreShape {
   cloudPinScope: "none" | "shared" | "device";
   cloudAppliedPolicyVersion: number;
   cloudMaxDevices: number;
+  cloudIsDeveloperAdmin: boolean;
   cachedPolicyPayload: PolicyPayloadV2 | null;
   lastPolicySyncTimestamp: number;
   lastRemoteApplyTimestamp: number;
@@ -111,6 +112,7 @@ const DEFAULTS: StoreShape = {
   cloudPinScope: "shared",
   cloudAppliedPolicyVersion: 0,
   cloudMaxDevices: 2,
+  cloudIsDeveloperAdmin: false,
   cachedPolicyPayload: null,
   lastPolicySyncTimestamp: 0,
   lastRemoteApplyTimestamp: 0,

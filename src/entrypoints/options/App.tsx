@@ -7,6 +7,7 @@ import { AboutPanel } from "../../ui/about";
 import { ProtectionPanel } from "../../ui/protection";
 import { PasswordLock } from "../../ui/PasswordLock";
 import { OnboardingTour } from "../../ui/OnboardingTour";
+import { isAdminPortalEnabled } from "../../lib/featureGates";
 import type { Settings } from "../../lib/types";
 
 type Tab = "usage" | "website" | "focus" | "protection" | "about";
@@ -60,14 +61,16 @@ function BlockedPage({ domain }: { domain: string }) {
           >
             Go Back to Safety
           </button>
-          <a
-            href="https://app.amnishield.com"
-            target="_blank"
-            rel="noreferrer"
-            className="w-full sm:w-auto flex-1 py-3 px-6 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-sm transition-all border border-slate-700 text-center"
-          >
-            Manage Rules Console
-          </a>
+          {isAdminPortalEnabled() && (
+            <a
+              href="https://app.amnishield.com"
+              target="_blank"
+              rel="noreferrer"
+              className="w-full sm:w-auto flex-1 py-3 px-6 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-sm transition-all border border-slate-700 text-center"
+            >
+              Manage Rules Console
+            </a>
+          )}
         </div>
       </div>
     </div>

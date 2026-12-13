@@ -4,6 +4,7 @@ import { type PairingResult } from "../lib/cloudSync";
 import { get } from "../lib/storage";
 import { PairDeviceModal } from "./PairDeviceModal";
 import { SyncConflictResolutionModal } from "./SyncConflictResolutionModal";
+import { isAdminPortalEnabled } from "../lib/featureGates";
 
 interface OnboardingTourProps {
   settings: Settings;
@@ -322,7 +323,9 @@ export function OnboardingTour({ settings, onComplete, onClose }: OnboardingTour
                     </span>
                   </div>
                   <p className="text-xs text-[#988baf] leading-relaxed">
-                    Synchronize custom blocklists, schedules, and strict mode limits across your Android phone, Windows Guardian app, and Web Console.
+                    {isAdminPortalEnabled()
+                      ? "Synchronize custom blocklists, schedules, and strict mode limits across your Android phone, Windows Guardian app, and Web Console."
+                      : "Synchronize E2EE encrypted blocklists, schedules, and focus rules across your Android phone, Windows Guardian app, and paired browsers."}
                   </p>
                 </button>
 

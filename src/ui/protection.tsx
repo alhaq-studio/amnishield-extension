@@ -31,6 +31,7 @@ import {
 import { PairDeviceModal } from "./PairDeviceModal";
 import { SyncConflictResolutionModal } from "./SyncConflictResolutionModal";
 import { pollGuardianStatus, postExtensionEnforcement } from "../lib/guardianSync";
+import { isAdminPortalEnabled } from "../lib/featureGates";
 
 const AVAILABLE_CATEGORIES: { id: string; label: string }[] = [
   { id: "adult", label: "Adult / NSFW" },
@@ -479,6 +480,7 @@ export function ProtectionPanel({
       : syncStatus?.mode === "personal_cloud"
       ? "Personal Cloud Sync"
       : "Standalone";
+  const adminPortalEnabled = isAdminPortalEnabled(syncStatus?.isDeveloperAdmin);
 
   return (
     <div className="flex flex-col gap-6">
@@ -630,8 +632,9 @@ export function ProtectionPanel({
           <div>
             <h3 className="font-semibold text-sm">Cloud Sync, Account &amp; Remote Policies</h3>
             <p className="text-xs text-muted leading-normal mt-1">
-              Pair with the Web Admin Console or sign in to sync rules, schedules, and limits across Android, Windows,
-              and Browser.
+              {adminPortalEnabled
+                ? "Pair with the Web Admin Console or sign in to sync rules, schedules, and limits across Android, Windows, and Browser."
+                : "Sign in or pair via QR / 6-digit PIN to sync E2EE encrypted rules, schedules, and limits across Android, Windows, and Browser."}
             </p>
           </div>
           <span
@@ -664,7 +667,9 @@ export function ProtectionPanel({
             </div>
             <p className="text-xs text-muted mt-0.5">
               {settings.accountMode === "cloud_sync"
-                ? "Multi-device cloud synchronization enabled. Rules sync across Android, Windows, and Web Console."
+                ? adminPortalEnabled
+                  ? "Multi-device cloud synchronization enabled. Rules sync across Android, Windows, and Web Console."
+                  : "Multi-device E2EE cloud synchronization enabled. Rules sync across Android, Windows, and Browser."
                 : "Complete offline standalone mode. 100% on-device rules, schedules, and license checks with zero network requests."}
             </p>
           </div>
@@ -741,14 +746,16 @@ export function ProtectionPanel({
             <span className="text-muted">
               {syncStatus?.lastSyncedAt ? `Synced ${new Date(syncStatus.lastSyncedAt).toLocaleString()}` : "Never synced"}
             </span>
-            <a
-              href="https://app.amnishield.com/"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="font-semibold text-accent hover:underline"
-            >
-              Open Web Sync Hub
-            </a>
+            {adminPortalEnabled && (
+              <a
+                href="https://app.amnishield.com/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-semibold text-accent hover:underline"
+              >
+                Open Web Sync Hub
+              </a>
+            )}
           </div>
         </div>
 
@@ -1014,7 +1021,9 @@ export function ProtectionPanel({
                 </span>
               </div>
               <p className="text-xs text-muted mt-0.5">
-                Pair with your Android Phone or Web Admin Console using symmetric QR code scan or 6-digit PIN.
+                {adminPortalEnabled
+                  ? "Pair with your Android Phone or Web Admin Console using symmetric QR code scan or 6-digit PIN."
+                  : "Pair with your Android Phone or other AmniShield devices using symmetric QR code scan or 6-digit PIN."}
               </p>
               {!syncStatus?.isLoggedIn && !syncStatus?.isPairedWithConsole && (
                 <p className="text-[11px] text-amber-400 mt-1">

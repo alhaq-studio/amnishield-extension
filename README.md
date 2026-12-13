@@ -93,7 +93,17 @@ npm run build:firefox  # Firefox  →  .output/firefox-mv2
 
 > Temporary add-ons in Firefox are removed when you restart the browser.
 
-## Contributing
+## Contributing & Help Wanted (Admin Console & Portal Guard)
+
+Web Admin Console (`app.amnishield.com`) links and Portal-Guarded enforcement are currently developer-gated under **Path B (Offline + E2EE Cloud Rule Sync Only)** ([`FEATURE_GATES.md`](FEATURE_GATES.md)). Local on-device blocking, Windows Guardian sync, and self-managed E2EE Cloud Rule Sync remain active.
+
+Contributors are welcome to help build Pass 2 Portal Guard parity & 3-Axis Governance!
+
+- **Canonical Plan (`amnishield-site`):** [`docs/ADMIN_CONSOLE_PLAN.md`](docs/ADMIN_CONSOLE_PLAN.md)
+- **Active Feature Gates:** [`FEATURE_GATES.md`](FEATURE_GATES.md)
+- **Extension Architecture:** [`ARCHITECTURE.md`](ARCHITECTURE.md)
+- **Roadmap:** [`ROADMAP.md`](ROADMAP.md)
+- **Extension Contributor Issue Draft:** [`.github/ISSUE_DRAFTS/help-wanted-portal-guard-extension.md`](.github/ISSUE_DRAFTS/help-wanted-portal-guard-extension.md)
 
 Issues, ideas, and pull requests are all welcome. See **[CONTRIBUTING.md](CONTRIBUTING.md)** to get set up.
 

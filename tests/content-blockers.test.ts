@@ -155,6 +155,20 @@ console.log("Testing PolicyPayload v2 Domain, Keyword & Category separation...")
   const catDating = evaluate(baseEvalInput("https://tinder.com", kwSettings));
   assert.strictEqual(catDating.blocked, true, "dating category should block tinder.com");
   assert.strictEqual(catDating.groupId, "category-dating");
+
+  const nonDomainGamblingPath = evaluate(baseEvalInput("https://clean-site.com/casino-news", kwSettings));
+  assert.strictEqual(
+    nonDomainGamblingPath.blocked,
+    false,
+    "gambling category must not block non-gambling domains via prebuilt keyword packs",
+  );
+
+  const nonDomainDatingPath = evaluate(baseEvalInput("https://clean-site.com/hookup-article", kwSettings));
+  assert.strictEqual(
+    nonDomainDatingPath.blocked,
+    false,
+    "dating category must not block non-dating domains via prebuilt keyword packs",
+  );
 }
 
 // -------------------------------------------------------------
