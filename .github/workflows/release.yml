@@ -86,12 +86,24 @@ jobs:
           cd .output/chrome-mv3 && zip -r "../../release_zip/AmniShield-Extension-Edge.zip" . && cd ../..
           cp release_zip/AmniShield-Extension-Edge.zip release_zip/AmniShield-Extension-Chrome-MV3.zip
 
+      - name: Resolve Dynamic Release Version
+        id: ver
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            TAG="${{ github.ref_name }}"
+          else
+            TAG="v${VERSION}.${{ github.run_number }}"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
       - name: Create / Update GitHub Release
         uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main'
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v2026.8.27' }}
-          name: AmniShield Extension ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v2026.8.27' }}
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: AmniShield Extension ${{ steps.ver.outputs.tag }}
           body: |
             ## AmniShield Browser Extension
             - **DeclarativeNetRequest Rule Engine**: Instant browser network layer blocking & tab redirection.
