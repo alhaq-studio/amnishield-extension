@@ -84,6 +84,51 @@ async function syncDeclarativeNetRequestRules(): Promise<void> {
           },
         }));
 
+        // Sub-page URL-filter rules (e.g. "youtube.com/shorts") from blockedKeywords & enabled on-open groups
+        const subPagePatterns = new Set<string>();
+        const rawSubCandidates: string[] = [
+          ...(settings.blockedKeywords ?? []),
+          ...(settings.groups ?? [])
+            .filter((g) => g.enabled && g.mode === "on-open")
+            .flatMap((g) => g.matchers ?? []),
+        ];
+        for (const raw of rawSubCandidates) {
+          if (typeof raw !== "string") continue;
+          const p = raw.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "");
+          if (!p || p.startsWith("/") || p.startsWith("r:") || p.includes("*") || p.includes("?")) continue;
+          const slashIdx = p.indexOf("/");
+          if (slashIdx <= 0) continue;
+          const host = p.slice(0, slashIdx);
+          const subPath = p.slice(slashIdx);
+          if (
+            host.includes(".") &&
+            /^[a-z0-9.-]+$/.test(host) &&
+            !domainsToBlock.has(host) &&
+            subPath.length > 1
+          ) {
+            subPagePatterns.add(`${host}${subPath}`);
+          }
+        }
+
+        const remainingSlots = Math.max(0, 5000 - addRules.length);
+        let nextRuleId = addRules.length + 1;
+        for (const subPat of Array.from(subPagePatterns).slice(0, remainingSlots)) {
+          addRules.push({
+            id: nextRuleId++,
+            priority: 100,
+            action: {
+              type: "redirect" as chrome.declarativeNetRequest.RuleActionType,
+              redirect: {
+                url: browser.runtime.getURL(`/options.html#/blocked?domain=${encodeURIComponent(subPat)}`),
+              },
+            },
+            condition: {
+              urlFilter: `||${subPat}`,
+              resourceTypes: ["main_frame" as chrome.declarativeNetRequest.ResourceType],
+            },
+          });
+        }
+
         await browser.declarativeNetRequest.updateDynamicRules({
           removeRuleIds,
           addRules,

@@ -1,3 +1,5 @@
+import { PACK_ADULT_DOMAINS, PACK_SOCIAL_DOMAINS } from "./packs.generated";
+
 export const DEFAULT_HARMFUL_KEYWORDS = [
   "betting", "casino", "gambling", "poker", "roulette",
   "liquor", "vodka", "whiskey", "alcohol",
@@ -30,6 +32,11 @@ export const DEFAULT_SOCIAL_DOMAINS = [
   "tumblr.com",
   "pinterest.com"
 ];
+
+export const DEFAULT_SOCIAL_DOMAIN_SET: Set<string> = new Set([
+  ...DEFAULT_SOCIAL_DOMAINS,
+  ...PACK_SOCIAL_DOMAINS,
+]);
 
 export const DEFAULT_DATING_DOMAINS = [
   "tinder.com",
@@ -139,3 +146,8 @@ export const DEFAULT_ADULT_DOMAINS = [
   "erome.com",
   "bazoocam.org"
 ];
+
+export const DEFAULT_ADULT_DOMAIN_SET: Set<string> = new Set([
+  ...DEFAULT_ADULT_DOMAINS,
+  ...PACK_ADULT_DOMAINS,
+]);

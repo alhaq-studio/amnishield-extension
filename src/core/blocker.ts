@@ -17,9 +17,9 @@ import type {
 import {
   DEFAULT_HARMFUL_KEYWORDS,
   DEFAULT_ADULT_KEYWORDS,
-  DEFAULT_ADULT_DOMAINS,
+  DEFAULT_ADULT_DOMAIN_SET,
   DEFAULT_GAMBLING_DOMAINS,
-  DEFAULT_SOCIAL_DOMAINS,
+  DEFAULT_SOCIAL_DOMAIN_SET,
   DEFAULT_DATING_DOMAINS,
 } from "./blocklists";
 
@@ -390,9 +390,8 @@ export function evaluate(input: EvalInput): BlockDecision {
   // 1. Adult/NSFW content protection (highest priority, cannot proceed/bypass)
   const enforceAdult = settings.adultContentEnabled || categories.has("adult") || categories.has("porn") || categories.has("nsfw");
   if (enforceAdult) {
-    const isAdultDomain = DEFAULT_ADULT_DOMAINS.some(
-      (d) => location.domain === d || location.domain.endsWith("." + d),
-    );
+    const cleanDomain = location.domain.toLowerCase().replace(/^www\./, "");
+    const isAdultDomain = matchesDomainSet(cleanDomain, DEFAULT_ADULT_DOMAIN_SET);
     if (isAdultDomain || getAdultRegex().test(fullUrl)) {
       return {
         blocked: true,
@@ -466,9 +465,8 @@ export function evaluate(input: EvalInput): BlockDecision {
   }
 
   if (!hasWebsiteCheat && (categories.has("social") || socialPackActive)) {
-    const isSocialDomain = DEFAULT_SOCIAL_DOMAINS.some(
-      (d) => location.domain === d || location.domain.endsWith("." + d),
-    );
+    const cleanDomain = location.domain.toLowerCase().replace(/^www\./, "");
+    const isSocialDomain = matchesDomainSet(cleanDomain, DEFAULT_SOCIAL_DOMAIN_SET);
     if (isSocialDomain) {
       return {
         blocked: true,
