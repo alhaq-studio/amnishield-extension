@@ -131,6 +131,7 @@ jobs:
       - name: Publish to Chrome Web Store
         continue-on-error: true
         env:
+          PUBLISHER_ID: ${{ secrets.CHROME_PUBLISHER_ID || 'b0cfd8c2-f163-49b1-a5d0-d6e405201849' }}
           EXTENSION_ID: ${{ secrets.CHROME_EXTENSION_ID || secrets.CHROME_EXT_ID || 'llbdoeiphjhnjlohogddiignodbmlomo' }}
           CLIENT_ID: ${{ secrets.CHROME_CLIENT_ID }}
           CLIENT_SECRET: ${{ secrets.CHROME_CLIENT_SECRET || secrets.CHROME_EXT_SECRET }}
