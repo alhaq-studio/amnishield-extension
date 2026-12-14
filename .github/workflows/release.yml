@@ -19,7 +19,7 @@ jobs:
   # 1. RIGOROUS TESTING & VALIDATION PHASE (Quality Gate)
   # =========================================================================
   test-and-validate:
-    name: [CI] Automated Testing & Typecheck
+    name: "[CI] Automated Testing & Typecheck"
     runs-on: ubuntu-latest
 
     steps:
@@ -59,7 +59,7 @@ jobs:
   # 2. BUILD, RELEASE & STORE SUBMISSION PHASE (Gated by Test Success)
   # =========================================================================
   publish-and-release:
-    name: [RELEASE] Build Release & Auto-Submit to Edge Add-ons
+    name: "[RELEASE] Build Release & Auto-Submit to Edge Add-ons"
     needs: [test-and-validate]
     if: success() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
