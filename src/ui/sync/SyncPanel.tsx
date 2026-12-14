@@ -10,6 +10,7 @@ import {
   pullAndApplyCloudPolicy,
   pushLocalPolicyToCloud,
   restorePreSyncRuleSnapshot,
+  syncBidirectional,
   sendCloudEmailOtp,
   signInCloudAccount,
   signOutCloudAccount,
@@ -173,7 +174,18 @@ export function SyncPanel({
     }
   };
 
+  const verifySettingsPassword = async (actionLabel: string): Promise<boolean> => {
+    if (!settings.password) return true;
+    const entered = window.prompt(`Enter your Settings Password to ${actionLabel}:`);
+    if (!entered || !(await verifyPassword(entered, settings.password))) {
+      setSyncBanner({ type: "error", text: `Incorrect Settings Password. ${actionLabel} cancelled.` });
+      return false;
+    }
+    return true;
+  };
+
   const handleSignOut = async () => {
+    if (!(await verifySettingsPassword("sign out of AmniShield Cloud"))) return;
     setSyncBusy(true);
     setSyncBanner(null);
     try {
@@ -231,6 +243,7 @@ export function SyncPanel({
   };
 
   const handleLockVault = async () => {
+    if (!(await verifySettingsPassword("lock the Sync Vault"))) return;
     setSyncBusy(true);
     try {
       await lockSyncVault();
@@ -243,6 +256,7 @@ export function SyncPanel({
 
   const handleExecutePull = async (mode: ApplyMode) => {
     setShowPullModal(false);
+    if (mode === "FORCE_REPLACE" && !(await verifySettingsPassword("force-overwrite local rules"))) return;
     setSyncBusy(true);
     setSyncBanner(null);
     try {
@@ -274,7 +288,23 @@ export function SyncPanel({
     }
   };
 
+  const handleSyncNow = async () => {
+    setSyncBusy(true);
+    setSyncBanner(null);
+    try {
+      const res = await syncBidirectional("shared");
+      setSyncBanner({
+        type: res.success ? "success" : "error",
+        text: res.message,
+      });
+      await refreshSyncStatus();
+    } finally {
+      setSyncBusy(false);
+    }
+  };
+
   const handleRestoreSnapshot = async () => {
+    if (!(await verifySettingsPassword("restore pre-sync backup"))) return;
     setSyncBusy(true);
     setSyncBanner(null);
     try {
@@ -296,7 +326,7 @@ export function SyncPanel({
     ? syncStatus?.mode === "console_managed"
       ? "Console Managed"
       : syncStatus?.mode === "personal_cloud"
-      ? "Personal Cloud Sync"
+      ? "Cloud Sync"
       : "Standalone"
     : syncStatus?.mode === "personal_cloud" || syncStatus?.mode === "console_managed"
     ? "Cloud Sync"
@@ -876,13 +906,21 @@ export function SyncPanel({
 
         <hr className="border-line" />
 
-        {/* Primary Action Buttons: Pull / Force Apply, Push to Cloud, Restore Backup */}
+        {/* Primary Action Buttons: Sync Now, Pull / Force Apply, Push to Cloud, Restore Backup */}
         <div className="flex flex-wrap gap-2.5">
           <button
             type="button"
             disabled={syncBusy || (!syncStatus?.isLoggedIn && !syncStatus?.isPairedWithConsole)}
-            onClick={() => setShowPullModal(true)}
+            onClick={() => void handleSyncNow()}
             className={`${btnPrimary} text-xs disabled:opacity-50 disabled:cursor-not-allowed`}
+          >
+            Sync Now
+          </button>
+          <button
+            type="button"
+            disabled={syncBusy || (!syncStatus?.isLoggedIn && !syncStatus?.isPairedWithConsole)}
+            onClick={() => setShowPullModal(true)}
+            className={`${btnOutline} text-xs disabled:opacity-50 disabled:cursor-not-allowed`}
           >
             Pull / Force Apply Remote Rules
           </button>

@@ -618,6 +618,66 @@ export function evaluate(input: EvalInput): BlockDecision {
     }
   }
 
+  // 5b. Android UnifiedBlockRule Web Projections (`extensionWebPackage.unified_web_rules`)
+  const unifiedWebRules = settings.extensionWebPackage?.unified_web_rules ?? [];
+  for (const uRule of unifiedWebRules) {
+    if (!uRule || !uRule.enabled) continue;
+    const scheds = Array.isArray(uRule.weekly_schedules) ? uRule.weekly_schedules : [];
+    const scheduleMatchesNow =
+      scheds.length === 0 ||
+      scheds.some((s) =>
+        isPolicyScheduleActive(
+          {
+            id: s.id || uRule.id,
+            title: uRule.name,
+            blockerType: "WEBSITE",
+            targets: [],
+            targetWebsites: uRule.blocked_domains ?? [],
+            targetKeywords: uRule.blocked_keywords ?? [],
+            type: "BLOCK",
+            recurrence: "WEEKLY",
+            startMinute: s.startTimeMinutes,
+            endMinute: s.endTimeMinutes,
+            selectedDays: s.daysOfWeek ?? [1, 2, 3, 4, 5, 6, 7],
+            isEnabled: true,
+          },
+          weekday,
+          nowMinutes,
+        ),
+      );
+    if (!scheduleMatchesNow) continue;
+
+    const uDomains = Array.isArray(uRule.blocked_domains) ? uRule.blocked_domains : [];
+    if (!hasWebsiteCheat && uDomains.length > 0 && groupMatches(location, uDomains)) {
+      return {
+        blocked: true,
+        source: "group",
+        groupId: uRule.id || "unified-web-rule",
+        groupName: uRule.name || "Unified Rule",
+        reason: scheds.length > 0 ? "time" : "on-open",
+        message: `${location.domain} is blocked by "${uRule.name || "Unified Rule"}".`,
+        warning: null,
+        canProceed: false,
+        focusExitable: false,
+      };
+    }
+
+    const uKeywords = Array.isArray(uRule.blocked_keywords) ? uRule.blocked_keywords : [];
+    if (!hasKeywordCheat && uKeywords.length > 0 && uKeywords.some((kw) => matchesKeywordPolicy(location, kw))) {
+      return {
+        blocked: true,
+        source: "group",
+        groupId: uRule.id || "unified-web-rule",
+        groupName: uRule.name || "Unified Rule",
+        reason: scheds.length > 0 ? "time" : "on-open",
+        message: `Blocked by "${uRule.name || "Unified Rule"}" keyword filter.`,
+        warning: null,
+        canProceed: false,
+        focusExitable: false,
+      };
+    }
+  }
+
   // 6. Active Manual Focus Session
   if (focus && focusBlocks(location, focus)) {
     return {

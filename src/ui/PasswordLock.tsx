@@ -86,29 +86,6 @@ export function PasswordLock({
     setError("Password reset successfully. Alhamdulillah!");
   };
 
-  const handleEmergencyResetClick = async () => {
-    const confirmReset = window.confirm(
-      "Bismillah - Emergency Reset\n\n" +
-        "This will remove ALL password and security questions, returning the extension to an unlocked state.\n\n" +
-        "Your blocking settings will remain intact.\n\n" +
-        "This action cannot be undone. Continue?"
-    );
-
-    if (confirmReset) {
-      const challengePhrase = window.prompt(
-        "Final Confirmation Required\n\n" +
-          "Please type 'RESET-AMNSHIELD' (without quotes) to proceed with emergency reset:"
-      );
-
-      if (challengePhrase === "RESET-AMNSHIELD") {
-        await onEmergencyReset();
-        window.location.reload();
-      } else {
-        alert("Confirmation failed. Emergency reset cancelled.");
-      }
-    }
-  };
-
   const QUESTIONS: Record<string, string> = {
     mother: "What is your mother's maiden name?",
     birthplace: "What city were you born in?",
@@ -210,14 +187,9 @@ export function PasswordLock({
             </div>
 
             <div className="mt-4 border-t border-line/60 pt-4 text-center">
-              <p className="text-[11px] text-faint mb-2">Can't remember the answer?</p>
-              <button
-                type="button"
-                onClick={handleEmergencyResetClick}
-                className="text-xs font-semibold text-accent hover:underline"
-              >
-                Emergency Reset
-              </button>
+              <p className="text-[11px] text-faint">
+                If you cannot remember your security answer, reinstall the extension or restore from your E2EE Sync Vault.
+              </p>
             </div>
           </form>
         )}

@@ -1132,6 +1132,7 @@ async function runComprehensive6PillarSuite(): Promise<void> {
       throw new Error("Offline");
     }) as typeof fetch;
     try {
+      await set("settings", { ...(await get("settings")), accountMode: "cloud_sync" });
       await set("isPairedWithConsole", true);
       await set("blockedDomains", ["precious-local-rule.org"]);
       await set("cachedPolicyPayload", { schema_version: 2, blocked_domains: [] });

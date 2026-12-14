@@ -89,7 +89,7 @@ export async function pollDualSync(): Promise<GuardianStatus | null> {
     get("isPairedWithConsole"),
   ]);
 
-  const isStandalone = (settings.accountMode ?? "standalone") === "standalone" && !isPaired && !session;
+  const isStandalone = (settings.accountMode ?? "standalone") === "standalone";
 
   // 1. Primary: Local Windows Guardian daemon (only if local sync enabled)
   if (settings.syncRulesEnabled !== false) {

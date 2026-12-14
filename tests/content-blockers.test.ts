@@ -910,6 +910,102 @@ await (async () => {
   } finally {
     globalThis.fetch = originalFetch;
   }
+
+  console.log("Testing Android extension_web_package, MERGE snapshot & Standalone session lockdown...");
+  const {
+    applyPolicyPayload: applyExtPkgPayload,
+    exportLocalPolicyPayload: exportExtPkgPayload,
+    getPreSyncRuleSnapshot: getExtPkgSnapshot,
+    fetchRemotePolicyPayload: fetchInStandalone,
+    pushLocalPolicyToCloud: pushInStandalone,
+    syncBidirectional: syncInStandalone,
+  } = await import("../src/lib/cloudSync");
+  const { pollDualSync } = await import("../src/lib/guardianSync");
+
+  await set("preSyncSnapshot", null);
+  await set("settings", {
+    ...(await get("settings")),
+    accountMode: "cloud_sync",
+    blockedKeywords: [],
+    policySchedules: [],
+    extensionWebPackage: undefined,
+  });
+  await set("blockedDomains", ["local-keep.com"]);
+
+  const androidPayload = {
+    schema_version: 2,
+    schema_minor: 1,
+    payload_version: "2.1",
+    blocked_apps: ["com.instagram.android"],
+    blocked_desktop_apps: ["steam.exe"],
+    unified_rules: [{ id: "u1", name: "Study Focus", blockedApps: ["com.instagram.android"] }],
+    extension_web_package: {
+      always_on_domains: ["always-android.com"],
+      always_on_keywords: ["spoiler-kw"],
+      schedules: [],
+      unified_web_rules: [
+        {
+          id: "u1",
+          name: "Study Focus",
+          enabled: true,
+          blocked_domains: ["reddit.com"],
+          blocked_keywords: ["gaming-stream"],
+          weekly_schedules: [
+            { id: "ws1", daysOfWeek: [2, 3, 4, 5, 6], startTimeMinutes: 9 * 60, endMinute: 17 * 60 } as any,
+          ].map((s) => ({ ...s, endTimeMinutes: 17 * 60 })),
+        },
+      ],
+    },
+  };
+
+  const mergeRes = await applyExtPkgPayload(androidPayload, "MERGE", "account");
+  assert.strictEqual(mergeRes.success, true);
+  assert.ok((await getPreSyncRuleSnapshot()) !== null, "MERGE must save pre-sync snapshot");
+  const mergedDomains = await get("blockedDomains");
+  assert.ok(mergedDomains.includes("local-keep.com") && mergedDomains.includes("always-android.com"));
+  const mergedSettings = await get("settings");
+  assert.ok((mergedSettings.blockedKeywords ?? []).includes("spoiler-kw"));
+  assert.strictEqual(mergedSettings.extensionWebPackage?.unified_web_rules?.length, 1);
+
+  // Active during Monday (weekday=1) 10:00 (600m), inactive at 20:00 (1200m)
+  const duringStudy = evaluate({
+    location: { domain: "reddit.com", path: "/" },
+    settings: mergedSettings,
+    focus: null,
+    todayUsage: {},
+    weekday: 1,
+    nowMinutes: 600,
+    now: 0,
+    grants: {},
+    proceeds: {},
+  });
+  assert.strictEqual(duringStudy.blocked, true, "unified_web_rules domain must block during active schedule");
+
+  const afterStudy = evaluate({
+    location: { domain: "reddit.com", path: "/" },
+    settings: mergedSettings,
+    focus: null,
+    todayUsage: {},
+    weekday: 1,
+    nowMinutes: 1200,
+    now: 0,
+    grants: {},
+    proceeds: {},
+  });
+  assert.strictEqual(afterStudy.blocked, false, "unified_web_rules domain must allow outside schedule");
+
+  const exportedBack = await exportExtPkgPayload();
+  assert.deepStrictEqual(exportedBack.blocked_apps, ["com.instagram.android"]);
+  assert.deepStrictEqual(exportedBack.blocked_desktop_apps, ["steam.exe"]);
+  assert.ok(exportedBack.extension_web_package?.unified_web_rules?.length === 1);
+
+  // Standalone mode must block all cloud calls even when a session is still stored
+  await set("settings", { ...(await get("settings")), accountMode: "standalone" });
+  await set("isPairedWithConsole", true);
+  assert.strictEqual((await fetchInStandalone()).payload, null);
+  assert.strictEqual((await pushInStandalone()).success, false);
+  assert.strictEqual((await syncInStandalone()).success, false);
+  assert.strictEqual(await pollDualSync(), null);
 })();
 
 console.log("Alhamdulillah - All Content Blocker, Safe Search & PolicyPayload v2 tests passed successfully!");

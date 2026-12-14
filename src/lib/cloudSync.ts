@@ -320,9 +320,7 @@ export async function applyPolicyPayload(
   mode: ApplyMode = "MERGE",
   source: SyncSummary["source"] = "device",
 ): Promise<SyncSummary> {
-  if (mode === "FORCE_REPLACE") {
-    await savePreSyncRuleSnapshot();
-  }
+  await savePreSyncRuleSnapshot();
 
   const [currentSettings, currentBlockedDomains, currentGuardianCustom, currentSocialPack] = await Promise.all([
     get("settings"),
@@ -333,10 +331,17 @@ export async function applyPolicyPayload(
 
   const nextSettings: Settings = JSON.parse(JSON.stringify(currentSettings));
 
+  const extPkg = payload.extension_web_package && typeof payload.extension_web_package === "object"
+    ? payload.extension_web_package
+    : undefined;
+  const extPkgDomains = Array.isArray(extPkg?.always_on_domains) ? extPkg!.always_on_domains : [];
+  const extPkgKeywords = Array.isArray(extPkg?.always_on_keywords) ? extPkg!.always_on_keywords : [];
+
   // 1. Blocked Domains (strictly separate from blocked_keywords)
-  const remoteDomains = Array.isArray(payload.blocked_domains)
-    ? payload.blocked_domains.map(cleanDomainEntry).filter(Boolean)
-    : [];
+  const remoteDomains = [
+    ...(Array.isArray(payload.blocked_domains) ? payload.blocked_domains : []),
+    ...extPkgDomains,
+  ].map(cleanDomainEntry).filter(Boolean);
 
   const safeCurrentDomains = Array.isArray(currentBlockedDomains) ? currentBlockedDomains : [];
   const safeCurrentGuardianCustom = Array.isArray(currentGuardianCustom) ? currentGuardianCustom : [];
@@ -351,9 +356,12 @@ export async function applyPolicyPayload(
   }
 
   // 2. Blocked Keywords (strictly separate from blocked_domains)
-  const remoteKeywords = Array.isArray(payload.blocked_keywords)
-    ? payload.blocked_keywords.map((k) => String(k).trim().toLowerCase()).filter(Boolean)
-    : [];
+  const remoteKeywords = [
+    ...(Array.isArray(payload.blocked_keywords) ? payload.blocked_keywords : []),
+    ...extPkgKeywords,
+  ]
+    .map((k) => String(k).trim().toLowerCase())
+    .filter(Boolean);
 
   if (mode === "FORCE_REPLACE") {
     nextSettings.blockedKeywords = Array.from(new Set(remoteKeywords));
@@ -464,9 +472,19 @@ export async function applyPolicyPayload(
     nextSettings.reelBlocker = defaultReelBlocker();
   }
 
-  // 6. Schedules (PolicyPayload v2 array + legacy v1 object support)
-  if ("schedules" in payload && payload.schedules !== undefined) {
-    const { rules: remoteSchedules, isV1Disabled } = parsePolicySchedules(payload.schedules);
+  // 6. Schedules (PolicyPayload v2 array + extension_web_package.schedules + legacy v1 object support)
+  const hasTopSchedules = "schedules" in payload && payload.schedules !== undefined;
+  const hasExtSchedules = Array.isArray(extPkg?.schedules) && extPkg!.schedules!.length > 0;
+  if (hasTopSchedules || hasExtSchedules) {
+    const parsedTop = hasTopSchedules ? parsePolicySchedules(payload.schedules) : { rules: [], isV1Disabled: false };
+    const parsedExt = hasExtSchedules ? parsePolicySchedules(extPkg!.schedules) : { rules: [], isV1Disabled: false };
+    const isV1Disabled = parsedTop.isV1Disabled;
+    const remoteById = new Map<string, PolicyScheduleRule>();
+    for (const r of [...parsedTop.rules, ...parsedExt.rules]) {
+      if (String(r.blockerType || "").toUpperCase() === "APP") continue;
+      remoteById.set(r.id, r);
+    }
+    const remoteSchedules = Array.from(remoteById.values());
     if (mode === "FORCE_REPLACE") {
       nextSettings.policySchedules = remoteSchedules;
     } else {
@@ -521,6 +539,12 @@ export async function applyPolicyPayload(
     nextSettings.unifiedRules = payload.unified_rules;
   } else if (mode === "FORCE_REPLACE") {
     nextSettings.unifiedRules = [];
+  }
+
+  if (extPkg) {
+    nextSettings.extensionWebPackage = extPkg;
+  } else if (mode === "FORCE_REPLACE") {
+    nextSettings.extensionWebPackage = undefined;
   }
 
   if (payload.always_on_shields && typeof payload.always_on_shields === "object") {
@@ -714,6 +738,7 @@ export async function exportLocalPolicyPayload(): Promise<PolicyPayloadV2> {
     schedules: Array.from(scheduleMap.values()),
     launch_limits: settings.launchLimits ?? [],
     ...(Array.isArray(settings.unifiedRules) ? { unified_rules: settings.unifiedRules } : {}),
+    ...(settings.extensionWebPackage ? { extension_web_package: settings.extensionWebPackage } : {}),
     ...(settings.alwaysOnShields ? { always_on_shields: settings.alwaysOnShields } : {}),
     ...(Array.isArray(settings.screenTimeLimits) ? { screen_time_limits: settings.screenTimeLimits } : {}),
     ...(typeof settings.globalDailyLimitMinutes === "number"
@@ -1799,7 +1824,7 @@ export async function fetchRemotePolicyPayload(): Promise<{
     get("isPairedWithConsole"),
   ]);
 
-  if ((settings.accountMode ?? "standalone") === "standalone" && !isPaired && !session) {
+  if ((settings.accountMode ?? "standalone") === "standalone") {
     return {
       payload: null,
       source: "none",
@@ -1986,7 +2011,7 @@ export async function pullCloudPolicy(mode?: ApplyMode): Promise<PolicyPayloadV2
     get("isPairedWithConsole"),
   ]);
 
-  if ((settings.accountMode ?? "standalone") === "standalone" && !isPaired && !session) {
+  if ((settings.accountMode ?? "standalone") === "standalone") {
     return null;
   }
 
@@ -2050,6 +2075,7 @@ function mergeExtensionLayer1IntoRemote(
     ...(remoteBase.named_block_lists ? { named_block_lists: remoteBase.named_block_lists } : {}),
     ...(Array.isArray(remoteBase.launch_limits) ? { launch_limits: remoteBase.launch_limits } : {}),
     ...(Array.isArray(remoteBase.unified_rules) ? { unified_rules: remoteBase.unified_rules } : {}),
+    ...(remoteBase.extension_web_package ? { extension_web_package: remoteBase.extension_web_package } : {}),
     ...(remoteBase.always_on_shields ? { always_on_shields: remoteBase.always_on_shields } : {}),
     ...(Array.isArray(remoteBase.screen_time_limits) ? { screen_time_limits: remoteBase.screen_time_limits } : {}),
     ...(typeof remoteBase.global_daily_limit_minutes === "number"
@@ -2058,6 +2084,47 @@ function mergeExtensionLayer1IntoRemote(
     ...(Array.isArray(remoteBase.blocked_desktop_apps)
       ? { blocked_desktop_apps: remoteBase.blocked_desktop_apps }
       : {}),
+  };
+}
+
+/**
+ * Non-destructive bidirectional Sync Now:
+ * 1. Pulls & merges remote cloud policy (saving a pre-sync local backup snapshot first).
+ * 2. Pushes the converged Layer 1 rules back to cloud while preserving remote Layer 2/3 fields.
+ */
+export async function syncBidirectional(
+  target: "device" | "shared" = "shared",
+  pinInput?: string,
+): Promise<{ success: boolean; message: string; summary?: SyncSummary }> {
+  const settings = await get("settings");
+  if ((settings.accountMode ?? "standalone") === "standalone") {
+    return {
+      success: false,
+      message: "Device is in Standalone Mode. Cloud sync is disabled.",
+    };
+  }
+
+  const pullRes = await fetchRemotePolicyPayload();
+  let mergeSummary: SyncSummary | undefined;
+  if (pullRes.payload && pullRes.source !== "cache") {
+    mergeSummary = await applyPolicyPayload(pullRes.payload, "MERGE", pullRes.source);
+  }
+
+  const pushRes = await pushLocalPolicyToCloud(target, pinInput);
+  if (!pushRes.success) {
+    return {
+      success: false,
+      message: pushRes.message,
+      summary: mergeSummary,
+    };
+  }
+
+  return {
+    success: true,
+    message: mergeSummary
+      ? `Synced bidirectionally (${pushRes.payload?.blocked_domains?.length ?? 0} domains, ${pushRes.payload?.blocked_keywords?.length ?? 0} keywords).`
+      : pushRes.message,
+    summary: mergeSummary,
   };
 }
 
@@ -2082,7 +2149,7 @@ export async function pushLocalPolicyToCloud(
     get("isConsoleManaged"),
   ]);
 
-  if ((settings.accountMode ?? "standalone") === "standalone" && !isPaired && !session) {
+  if ((settings.accountMode ?? "standalone") === "standalone") {
     return {
       success: false,
       message: "Device is in Standalone Mode. Cloud sync is disabled.",

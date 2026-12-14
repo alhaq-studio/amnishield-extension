@@ -148,6 +148,29 @@ export const ERR_DEVICE_LIMIT_REACHED = "ERR_DEVICE_LIMIT_REACHED";
 export type PolicyScopeType = "global" | "profile" | "custom";
 export type PinScopeType = "none" | "shared" | "device";
 
+export interface UnifiedWebRuleSchedule {
+  id: string;
+  daysOfWeek: number[]; // 1=Sun..7=Sat
+  startTimeMinutes: number;
+  endTimeMinutes: number;
+}
+
+export interface UnifiedWebRule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  blocked_domains: string[];
+  blocked_keywords: string[];
+  weekly_schedules: UnifiedWebRuleSchedule[];
+}
+
+export interface ExtensionWebPackage {
+  always_on_domains?: string[];
+  always_on_keywords?: string[];
+  schedules?: PolicyScheduleRule[];
+  unified_web_rules?: UnifiedWebRule[];
+}
+
 export interface PolicyPayloadV2 {
   schema_version?: number;
   schema_minor?: number;
@@ -167,6 +190,7 @@ export interface PolicyPayloadV2 {
   schedules?: PolicyScheduleRule[] | LegacyScheduleObject;
   launch_limits?: LaunchLimitRule[];
   unified_rules?: unknown[];
+  extension_web_package?: ExtensionWebPackage;
   always_on_shields?: Record<string, unknown>;
   screen_time_limits?: unknown[];
   global_daily_limit_minutes?: number;
@@ -225,6 +249,7 @@ export interface Settings {
   blockedApps?: string[];
   blockedDesktopApps?: string[];
   unifiedRules?: unknown[];
+  extensionWebPackage?: ExtensionWebPackage;
   alwaysOnShields?: Record<string, unknown>;
   screenTimeLimits?: unknown[];
   globalDailyLimitMinutes?: number;
