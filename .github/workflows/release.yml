@@ -131,19 +131,15 @@ jobs:
       - name: Publish to Chrome Web Store
         continue-on-error: true
         env:
-          CWS_EXT_ID: ${{ secrets.CHROME_EXTENSION_ID || secrets.CHROME_EXT_ID || 'llbdoeiphjhnjlohogddiignodbmlomo' }}
-          CWS_CLIENT_ID: ${{ secrets.CHROME_CLIENT_ID }}
-          CWS_CLIENT_SECRET: ${{ secrets.CHROME_CLIENT_SECRET || secrets.CHROME_EXT_SECRET }}
-          CWS_REFRESH_TOKEN: ${{ secrets.CHROME_REFRESH_TOKEN }}
+          EXTENSION_ID: ${{ secrets.CHROME_EXTENSION_ID || secrets.CHROME_EXT_ID || 'llbdoeiphjhnjlohogddiignodbmlomo' }}
+          CLIENT_ID: ${{ secrets.CHROME_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.CHROME_CLIENT_SECRET || secrets.CHROME_EXT_SECRET }}
+          REFRESH_TOKEN: ${{ secrets.CHROME_REFRESH_TOKEN }}
         run: |
-          if [ -z "$CWS_CLIENT_ID" ] || [ -z "$CWS_CLIENT_SECRET" ] || [ -z "$CWS_REFRESH_TOKEN" ]; then
+          if [ -z "$CLIENT_ID" ] || [ -z "$CLIENT_SECRET" ] || [ -z "$REFRESH_TOKEN" ]; then
             echo "[WARNING] Chrome Web Store OAuth secrets not configured; skipping CWS upload."
             exit 0
           fi
           npx --yes chrome-webstore-upload-cli upload \
             --source release_zip/AmniShield-Extension-Chrome-MV3.zip \
-            --extension-id "$CWS_EXT_ID" \
-            --client-id "$CWS_CLIENT_ID" \
-            --client-secret "$CWS_CLIENT_SECRET" \
-            --refresh-token "$CWS_REFRESH_TOKEN" \
             --auto-publish
