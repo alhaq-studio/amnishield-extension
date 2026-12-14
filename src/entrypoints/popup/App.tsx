@@ -75,15 +75,17 @@ function Header() {
           />
           {badgeLabel}
         </span>
-        <button
-          type="button"
-          onClick={() => void openOptions("#pair")}
-          title="Open Pairing & Cloud Sync in Dashboard"
-          className="flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium tracking-wide bg-surface border border-line text-muted hover:text-ink hover:border-ink/40 transition-colors cursor-pointer"
-        >
-          <span>Pair</span>
-          <span className="text-[9px] opacity-70">-&gt;</span>
-        </button>
+        {adminPortalEnabled && (
+          <button
+            type="button"
+            onClick={() => void openOptions("#pair")}
+            title="Open Pairing & Cloud Sync in Dashboard"
+            className="flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium tracking-wide bg-surface border border-line text-muted hover:text-ink hover:border-ink/40 transition-colors cursor-pointer"
+          >
+            <span>Pair</span>
+            <span className="text-[9px] opacity-70">-&gt;</span>
+          </button>
+        )}
       </div>
       <span className="flex items-center gap-1.5 text-[11px] text-faint">
         <span className="h-1.5 w-1.5 rounded-full bg-ink/40" />

@@ -279,7 +279,7 @@ export function OnboardingTour({ settings, onComplete, onClose }: OnboardingTour
               </div>
 
               <p className="text-sm text-[#988baf]">
-                Select how you would like to run AmniShield on this browser. You can change this anytime under Protection settings:
+                Select how you would like to run AmniShield on this browser. You can change this anytime under Sync settings:
               </p>
 
               <div className="space-y-3">

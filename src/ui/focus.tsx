@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import type { FocusGroup, FocusLogEntry, FocusMode, FocusSession } from "../lib/types";
-import { newFocusGroup } from "../lib/types";
+import type { FocusGroup, FocusLogEntry, FocusMode, FocusModePolicyConfig, FocusSession } from "../lib/types";
+import { defaultFocusModePolicy, newFocusGroup } from "../lib/types";
 import { dateKey, dayLabel, lastNDays, msToClock, msToHuman } from "../lib/time";
 import { startSession, endSession } from "../core/focus";
 import { Segmented, Slider, Toggle, btnPrimary, btnOutline, btnGhost, inputCls, selectCls } from "./components";
@@ -285,12 +285,16 @@ export function FocusPanel({
   focus,
   focusGroups,
   focusLog,
+  focusModePolicy,
   onChangeGroups,
+  onChangePolicy,
 }: {
   focus: FocusSession | null;
   focusGroups: FocusGroup[];
   focusLog: FocusLogEntry[];
+  focusModePolicy?: FocusModePolicyConfig;
   onChangeGroups: (groups: FocusGroup[]) => void;
+  onChangePolicy: (policy: FocusModePolicyConfig) => void;
 }) {
   // A group being created or edited stays a local draft until it is saved, so
   // the start-a-session card never reacts to a half-made group, and cancelling
@@ -315,9 +319,30 @@ export function FocusPanel({
     );
   }
 
+  const isLockedPolicy =
+    (focusModePolicy?.strictness ?? 0) >= 1 || focusModePolicy?.allow_early_stop === false;
+
   return (
     <div className="flex flex-col gap-8">
       {focus ? <ActiveSession focus={focus} /> : <StartSession groups={focusGroups} />}
+      <div className="card p-5 flex items-center justify-between gap-4">
+        <div>
+          <p className="font-semibold text-sm">Focus Session Lock</p>
+          <p className="text-xs text-muted mt-1 leading-normal">
+            Prevents exiting active Focus sessions early and enforces hard lock strictness on block screens.
+          </p>
+        </div>
+        <Toggle
+          on={isLockedPolicy}
+          onChange={(v) =>
+            onChangePolicy({
+              ...(focusModePolicy ?? defaultFocusModePolicy()),
+              strictness: v ? 1 : 0,
+              allow_early_stop: !v,
+            })
+          }
+        />
+      </div>
       <FocusStats log={focusLog} groups={focusGroups} />
       <GroupList
         groups={focusGroups}

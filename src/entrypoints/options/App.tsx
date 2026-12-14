@@ -4,19 +4,22 @@ import { UsageView, ErrorBoundary } from "../../ui/components";
 import { GroupManager } from "../../ui/blocker";
 import { FocusPanel } from "../../ui/focus";
 import { AboutPanel } from "../../ui/about";
-import { ProtectionPanel } from "../../ui/protection";
+import { ContentShieldsCard } from "../../ui/blocks/ContentShieldsCard";
+import { SyncPanel } from "../../ui/sync/SyncPanel";
+import { SecurityPanel } from "../../ui/security/SecurityPanel";
 import { PasswordLock } from "../../ui/PasswordLock";
 import { OnboardingTour } from "../../ui/OnboardingTour";
 import { isAdminPortalEnabled } from "../../lib/featureGates";
 import type { Settings } from "../../lib/types";
 
-type Tab = "usage" | "website" | "focus" | "protection" | "about";
+type Tab = "usage" | "blocks" | "focus" | "sync" | "security" | "about";
 
 const TABS: { value: Tab; label: string }[] = [
   { value: "usage", label: "Usage" },
-  { value: "website", label: "Website Blocker" },
+  { value: "blocks", label: "Blocks" },
   { value: "focus", label: "Focus" },
-  { value: "protection", label: "Protection" },
+  { value: "sync", label: "Sync" },
+  { value: "security", label: "Security" },
   { value: "about", label: "About" },
 ];
 
@@ -108,7 +111,7 @@ export function App() {
         setShowTour(true);
       }
       if (hash === "#pair" || searchParams.get("pair") === "true") {
-        setTab("protection");
+        setTab("sync");
       }
     }
   }, [ready, settings, draft, hash, searchParams]);
@@ -116,7 +119,7 @@ export function App() {
   useEffect(() => {
     const syncFromHash = () => {
       if (window.location.hash === "#pair") {
-        setTab("protection");
+        setTab("sync");
       } else if (window.location.hash === "#tour") {
         setShowTour(true);
       }
@@ -220,27 +223,59 @@ export function App() {
         </div>
       </header>
 
-      <nav className="-mt-1 flex gap-1 border-b border-line">
-        {TABS.map((t) => (
-          <button
-            key={t.value}
-            onClick={() => setTab(t.value)}
-            className={`relative px-4 py-3 text-sm font-medium transition-colors ${
-              tab === t.value ? "text-ink" : "text-muted hover:text-ink"
-            }`}
-          >
-            {t.label}
-            {tab === t.value && <span className="absolute inset-x-3 -bottom-px h-0.5 rounded-full bg-ink" />}
-          </button>
-        ))}
+      <nav
+        role="tablist"
+        aria-label="Options sections"
+        className="-mt-1 flex overflow-x-auto gap-1 border-b border-line"
+      >
+        {TABS.map((t, idx) => {
+          const isSelected = tab === t.value;
+          return (
+            <button
+              key={t.value}
+              type="button"
+              id={`tab-${t.value}`}
+              role="tab"
+              aria-selected={isSelected}
+              tabIndex={isSelected ? 0 : -1}
+              onClick={(e) => {
+                setTab(t.value);
+                e.currentTarget.scrollIntoView({ block: "nearest", inline: "nearest" });
+              }}
+              onKeyDown={(e) => {
+                let nextIdx: number | null = null;
+                if (e.key === "ArrowRight") nextIdx = (idx + 1) % TABS.length;
+                else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + TABS.length) % TABS.length;
+                else if (e.key === "Home") nextIdx = 0;
+                else if (e.key === "End") nextIdx = TABS.length - 1;
+                if (nextIdx === null) return;
+                e.preventDefault();
+                const nextTab = TABS[nextIdx];
+                setTab(nextTab.value);
+                const buttons = e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+                const targetBtn = buttons?.[nextIdx];
+                targetBtn?.focus();
+                targetBtn?.scrollIntoView({ block: "nearest", inline: "nearest" });
+              }}
+              className={`relative shrink-0 px-4 py-3 text-sm font-medium transition-colors border-b-2 -mb-px cursor-pointer ${
+                isSelected
+                  ? "text-ink border-ink"
+                  : "text-muted hover:text-ink border-transparent"
+              }`}
+            >
+              {t.label}
+            </button>
+          );
+        })}
       </nav>
 
       <ErrorBoundary key={tab}>
-        <div className="rise">
+        <div role="tabpanel" aria-labelledby={`tab-${tab}`} className="rise">
           {tab === "usage" && <UsageView usage={usage} />}
-          {tab === "website" && (
+          {tab === "blocks" && (
             <>
               <GroupManager groups={draft.groups} onChange={(groups) => commit({ ...draft, groups })} />
+              <ContentShieldsCard settings={draft} onChange={commit} />
               <KeywordHelp />
             </>
           )}
@@ -249,12 +284,13 @@ export function App() {
               focus={focus}
               focusGroups={draft.focusGroups}
               focusLog={focusLog}
+              focusModePolicy={draft.focusModePolicy}
               onChangeGroups={(focusGroups) => commit({ ...draft, focusGroups })}
+              onChangePolicy={(focusModePolicy) => commit({ ...draft, focusModePolicy })}
             />
           )}
-          {tab === "protection" && (
-            <ProtectionPanel settings={draft} onChange={commit} />
-          )}
+          {tab === "sync" && <SyncPanel settings={draft} onChange={commit} />}
+          {tab === "security" && <SecurityPanel settings={draft} onChange={commit} />}
           {tab === "about" && <AboutPanel onStartTour={() => setShowTour(true)} />}
         </div>
       </ErrorBoundary>
