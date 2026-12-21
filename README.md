@@ -112,3 +112,5 @@ Issues, ideas, and pull requests are all welcome. See **[CONTRIBUTING.md](CONTRI
 Made by [Habib Mukhlis](https://github.com/alhaq-studio) · Take your time back.
 
 </div>
+
+Built by Al-Haq Studio, the builder wing of Al-Haq, as part of the Amni family. Al-Haq Initiative is the mission behind the work. Website: https://alhaq.uk Product website: https://amnishield.com
