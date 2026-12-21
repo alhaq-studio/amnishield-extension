@@ -137,7 +137,7 @@ Join thousands of Muslims who have transformed their browsing experience with Am
 - Website: https://alhaq.uk
 - Contact: https://alhaq.uk/contact
 - Support: support@alhaq.uk
-- Source Code: github.com/HabibGHub/AmnShield-Extension
+- Source Code: github.com/alhaq-studio/amnishield-extension
 
 *May Allah accept this effort and make it beneficial for the Ummah. Ameen.*
 
@@ -232,7 +232,7 @@ Available now on Chrome, Firefox, and Edge web stores!
 
 Help us spread the word and protect our Ummah's digital experience.
 
-#AmnShield #AlhaqDigital #ADS #IslamicTech #HalalBrowsing #MuslimDevelopers #ContentBlocker
+#AmnShield #AlHaqStudio #ADS #IslamicTech #HalalBrowsing #MuslimDevelopers #ContentBlocker
 
 Developed by: @AlhaqDigital
 Website: https://alhaq.uk
