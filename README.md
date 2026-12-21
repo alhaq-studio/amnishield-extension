@@ -109,7 +109,7 @@ Issues, ideas, and pull requests are all welcome. See **[CONTRIBUTING.md](CONTRI
 
 <div align="center">
 
-Made by [Habib Mukhlis](https://github.com/alhaq-studio) · Take your time back.
+Made by [Al-Haq Studio](https://github.com/alhaq-studio) · Take your time back.
 
 </div>
 
