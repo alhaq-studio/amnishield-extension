@@ -7,8 +7,11 @@ export interface LicensePayload {
   version: number;
 }
 
-const PUBLIC_KEY_BASE64 =
-  "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7EFR1qxpfZTMeR52M1+04+tPb6ItmVmhPbRCIJYje3jtglTdBbcct+/xvc1D1NZtXuvSb4Egtdqm/EJ6H67fEA==";
+const KEYRING: Record<number, string> = {
+  1: "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7EFR1qxpfZTMeR52M1+04+tPb6ItmVmhPbRCIJYje3jtglTdBbcct+/xvc1D1NZtXuvSb4Egtdqm/EJ6H67fEA==",
+  // Rotated 2026-12-21; keep v1 temporarily for active stripe_checkout licenses
+  2: "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAElz7nLTwvvZi8YWIQU76MtNSxNCmZkHs4zJIAj6DVHpDWfsOKMzI5HCjqaf/2UCRkSgr1GY6zmXfA/Hu2PIuHkA==",
+};
 
 function base64ToBytes(base64: string): Uint8Array {
   const binary = atob(base64.replace(/-/g, "+").replace(/_/g, "/"));
@@ -46,7 +49,9 @@ export async function verifyLicense(licenseKey: string): Promise<LicensePayload 
       return null;
     }
 
-    const key = await importPublicKey(PUBLIC_KEY_BASE64);
+    const publicKeyBase64 = KEYRING[payload.version ?? 1];
+    if (!publicKeyBase64) return null;
+    const key = await importPublicKey(publicKeyBase64);
     const encoder = new TextEncoder();
     const payloadBytes = encoder.encode(payloadJson);
     const signatureBytes = base64ToBytes(sigBase64);
