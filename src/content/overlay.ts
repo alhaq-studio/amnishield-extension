@@ -261,23 +261,48 @@ export function createOverlay(): Overlay {
     root.setAttribute("role", "dialog");
     root.setAttribute("aria-modal", "true");
     root.setAttribute("aria-label", "A mindful pause from AmniShield");
-    root.innerHTML = `
-      <div class="card" tabindex="-1">
-        <div class="breath" aria-hidden="true">
-          <span class="cue"><span class="in">Breathe in</span><span class="out">Breathe out</span></span>
-          <span class="static">Breathe</span>
-        </div>
-        <p class="message">${escapeHtml(decision.message)}</p>
-        <div class="body"></div>
-        <button class="ghost">Take me somewhere calmer</button>
-      </div>`;
+
+    const card = document.createElement("div");
+    card.className = "card";
+    card.tabIndex = -1;
+
+    const breath = document.createElement("div");
+    breath.className = "breath";
+    breath.setAttribute("aria-hidden", "true");
+
+    const cue = document.createElement("span");
+    cue.className = "cue";
+    const cueIn = document.createElement("span");
+    cueIn.className = "in";
+    cueIn.textContent = "Breathe in";
+    const cueOut = document.createElement("span");
+    cueOut.className = "out";
+    cueOut.textContent = "Breathe out";
+    cue.append(cueIn, cueOut);
+
+    const staticBreath = document.createElement("span");
+    staticBreath.className = "static";
+    staticBreath.textContent = "Breathe";
+    breath.append(cue, staticBreath);
+
+    const messageEl = document.createElement("p");
+    messageEl.className = "message";
+    messageEl.textContent = decision.message;
+
+    const body = document.createElement("div");
+    body.className = "body";
+
+    const ghostBtn = document.createElement("button");
+    ghostBtn.className = "ghost";
+    ghostBtn.textContent = "Take me somewhere calmer";
+    ghostBtn.onclick = handlers.onLeave;
+
+    card.append(breath, messageEl, body, ghostBtn);
+    root.appendChild(card);
     shadow.appendChild(root);
     requestAnimationFrame(() => root.classList.add("visible"));
-    root.querySelector<HTMLButtonElement>(".ghost")!.onclick = handlers.onLeave;
-    root.querySelector<HTMLElement>(".card")!.focus();
+    card.focus();
     trapFocus(root, shadow, handlers.onLeave);
-
-    const body = root.querySelector<HTMLDivElement>(".body")!;
 
     if (decision.source === "focus") {
       renderFocus(body, decision, handlers);
@@ -303,7 +328,7 @@ export function createOverlay(): Overlay {
         warning.delaySeconds,
         (left) => (wait.textContent = `Hold on a moment… ${left}s`),
         () => {
-          body.innerHTML = "";
+          body.replaceChildren();
           renderChallenge(body, decision, proceed);
         },
       );

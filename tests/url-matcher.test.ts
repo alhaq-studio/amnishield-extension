@@ -62,6 +62,11 @@ console.log("Bismillah - Running URL & Keyword Matcher Tests...");
 {
   const unsafePatterns = [
     "(a+)+$",
+    "(a+b)+$",
+    "(a+b)*$",
+    "(?:a+b)+$",
+    "((a+)b)+$",
+    "(a+b){2,}",
     "([a-z]+)*$",
     "(a|aa)+$",
     "(.*)*x",
@@ -74,10 +79,17 @@ console.log("Bismillah - Running URL & Keyword Matcher Tests...");
     assert.strictEqual(isSafeUserRegex(pat), false, `Unsafe regex must be rejected: ${pat.slice(0, 32)}`);
   }
 
+  // Safe regexes must still be accepted
+  for (const safePat of ["shorts|reels|video", "(shorts|reels)", "[a+b]+", "foo\\.com/bar"]) {
+    assert.strictEqual(isSafeUserRegex(safePat), true, `Safe regex must be accepted: ${safePat}`);
+  }
+
   // Verify ReDoS inputs execute in < 50ms even on long adversarial paths
   const evilLoc = parseLocation(`https://evil.example/${"a".repeat(3000)}!`)!;
   const t0 = performance.now();
   assert.strictEqual(matchKeyword(evilLoc, "r:(a+)+$"), false);
+  assert.strictEqual(matchKeyword(evilLoc, "r:(a+b)+$"), false);
+  assert.strictEqual(matchKeyword(evilLoc, "r:((a+)b)+$"), false);
   assert.strictEqual(matchKeyword(evilLoc, "r:([a-z]+)*$"), false);
   assert.strictEqual(matchKeyword(evilLoc, "r:(a|aa)+$"), false);
   assert.strictEqual(matchKeyword(evilLoc, "r:(.*)*x"), false);

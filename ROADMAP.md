@@ -2,7 +2,7 @@
 
 ## Technical Baseline (v0.3.0)
 
-AmniShield Browser Extension delivers private, zero-telemetry web filtering, short-form feed blocking, and cross-device cloud policy synchronization via Manifest V3 and declarativeNetRequest.
+AmniShield Browser Extension delivers private, zero-telemetry web filtering, short-form feed blocking, and cross-device cloud policy synchronisation via Manifest V3 and declarativeNetRequest.
 
 ---
 
@@ -10,7 +10,7 @@ AmniShield Browser Extension delivers private, zero-telemetry web filtering, sho
 
 - **Zero-Knowledge Privacy:** 100% of URL analysis, keyword matching, and feed detection runs locally on-device. Zero telemetry, browsing histories, or user metrics are transmitted externally.
 - **Manifest V3 declarativeNetRequest Engine:** High-performance, low-latency declarative network blocking with dynamic rule registration for blocked domains.
-- **Unified PolicyPayload v2 Synchronization:** Seamless bi-directional synchronization with the AmniShield ecosystem (Android, Windows, Web Console) using standardized domain, keyword, and schedule representations.
+- **Unified PolicyPayload v2 Synchronization:** Seamless bi-directional synchronisation with the AmniShield ecosystem (Android, Windows, Web Console) using standardized domain, keyword, and schedule representations.
 - **Mindful Pause Over Hard Blocks:** Full-screen mindfulness break screens with breathing exercises and reflection quotes rather than jarring technical error walls.
 
 ---
@@ -19,7 +19,7 @@ AmniShield Browser Extension delivers private, zero-telemetry web filtering, sho
 
 ### Milestone 0.1.0 - Foundation & DeclarativeNetRequest Engine [COMPLETED]
 - [x] Initial Manifest V3 architecture with background service worker and content script injection.
-- [x] High-speed URL matching and domain normalization engine.
+- [x] High-speed URL matching and domain normalisation engine.
 - [x] Dynamic declarativeNetRequest rule registration for blocked hostnames.
 - [x] Full-screen mindful breathing pause overlay for blocked destinations.
 

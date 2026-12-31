@@ -1000,7 +1000,8 @@ await (async () => {
   assert.ok(exportedBack.extension_web_package?.unified_web_rules?.length === 1);
 
   // Standalone mode must block all cloud calls even when a session is still stored
-  await set("settings", { ...(await get("settings")), accountMode: "standalone" });
+  // (disable local daemon polling so a running desktop Guardian on 127.0.0.1:48192 does not mask cloud lockdown)
+  await set("settings", { ...(await get("settings")), accountMode: "standalone", syncRulesEnabled: false });
   await set("isPairedWithConsole", true);
   assert.strictEqual((await fetchInStandalone()).payload, null);
   assert.strictEqual((await pushInStandalone()).success, false);

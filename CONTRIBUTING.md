@@ -1,8 +1,8 @@
 <div align="center">
 
-# Contributing to Amn Shield
+# Contributing to AmniShield
 
-Thanks for being here. Amn Shield stays free because people pitch in, and that includes you.
+Thanks for being here. AmniShield stays free because people pitch in, and that includes you.
 
 [Discord](https://discord.com/invite/Vs9mwUtuCN) · [Report a bug](https://github.com/alhaq-studio/AmnShield-Extension/issues) · [Donate](https://AmniShield.com)
 
@@ -67,7 +67,7 @@ The code splits across three layers.
 
 ## UX principles
 
-These keep every screen feeling like Amn Shield. Match them in any user facing text.
+These keep every screen feeling like AmniShield. Match them in any user facing text.
 
 - **Speak in first person.** "I'm helping you stay focused," not "Focus mode is active."
 - **No dashes.** Never use a dash in text the user reads.

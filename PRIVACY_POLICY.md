@@ -1,141 +1,104 @@
-# Privacy Policy - Amn Shield Extension
+# Privacy Policy - AmniShield Browser Extension
 
 **Developer:** Al-Haq Studio  
-**Last Updated:** July 16, 2026  
+**Last Updated:** December 26, 2026  
 **Effective Date:** July 16, 2026
 
 ## Introduction
 
-Amn Shield ("we," "our," or "us") is developed by **Al-Haq Studio**, an Islamic software studio committed to protecting your privacy while providing faith-aligned digital solutions. This Privacy Policy explains how our browser extension collects, uses, and protects your information.
+AmniShield ("we," "our," or "us") is developed by **Al-Haq Studio**, an independent Islamic software studio committed to protecting your privacy while providing faith-aligned digital wellbeing tools. This Privacy Policy explains how the AmniShield Browser Extension handles your data.
 
 ## About Al-Haq Studio
 
-**Al-Haq Studio** is a dedicated Islamic technology initiative focused on creating digital solutions that protect attention and guard values. We follow strict privacy-first, local-first principles in all aspects of our development, ensuring complete respect for user privacy and data protection.
+**Al-Haq Studio** builds privacy-first, local-first software that protects attention and guards values.
 
 **Developer Information:**
 - **Developer Name**: Al-Haq Studio  
 - **Website**: https://alhaq.uk
 - **Product Website**: https://amnishield.com
 - **Contact Email**: info@alhaq.uk
-- **Support**: support@amnishield.com
+- **Support**: support@alhaq.uk | support@amnishield.com
 
-## Information We Collect
+## Information We Handle
 
-### Data Stored Locally
-- **Settings and Preferences**: Your blocking preferences (harmful content, social media, custom keywords, focus schedules)
-- **Password**: Encrypted/hashed locally for the extension lock feature
-- **Custom Keywords**: User-defined blocking patterns and rules
+### 1. Data Stored Locally (Default Mode)
+By default, AmniShield operates in **Local / Private (Offline Standalone) mode** with **zero external network calls**. All core data is stored locally on your device using the browser's `storage.local` API:
+- **Settings and Preferences**: Your blocking preferences (harmful content packs, social media filters, custom domains, custom keywords, focus schedules, and reel-blocking settings).
+- **Local Lock Password**: Hashed locally on-device for the extension lock feature; never stored in plaintext.
+- **Offline License Key**: Verified locally using NIST P-256 ECDSA public-key cryptography without network calls.
 
-### Data We DO NOT Collect
-- [NO] Personal identification information (names, emails, accounts)
-- [NO] Browsing history
-- [NO] Website content or URLs visited
-- [NO] User analytics or telemetry tracking data
-- [NO] Any data transmitted to external servers
+### 2. Optional Local Companion Sync (`127.0.0.1:48192`, `guardianSync.ts`)
+If you install **AmniShield Desktop** on the same computer and keep local rule sync enabled, the extension communicates with the local Guardian HTTP API on `http://127.0.0.1:48192` to synchronise your desktop blocklists and enforcement status:
+- Traffic is restricted strictly to loopback (`127.0.0.1`) and never leaves your computer.
+- Requests omit browser cookies and referrer headers (`credentials: "omit"`, `referrerPolicy: "no-referrer"`).
+- You can disable local companion sync in extension settings at any time.
+
+### 3. Optional Cloud Sync (`cloudSync.ts`)
+Cloud sync is **strictly optional** and disabled by default in Local / Private mode. If you explicitly sign in with your account or pair the extension with `app.amnishield.com` using a 6-digit pairing PIN:
+- The extension communicates with our Supabase backend (`jrgpmcomvibgklmvnxud.supabase.co`) to synchronise your blocking policies (`PolicyPayload v2.1`), device metadata (`device_name`, `platform`, `last_heartbeat`), and account status.
+- Personal cloud sync records are encrypted client-side using WebCrypto Zero-Knowledge End-to-End Encryption (AES-GCM) before upload so our servers cannot read your rule contents.
+- You may switch back to Local / Private mode, unlink your device, or delete your cloud account at any time.
+
+### Data We Do NOT Collect
+- [NO] Browsing history or visited website content
+- [NO] Advertising trackers, behavioural profiling, or third-party analytics SDKs
+- [NO] Background telemetry or automatic crash uploads
+- [NO] Sale of user data to third parties
 
 ## How We Use Information
 
-### Local Storage Only
-All data is stored locally on your device using the browser's secure `storage.local` API. Al-Haq Studio does not transmit any data to external servers.
-
-### Data Usage
-- Settings are used to configure content blocking rules in real time.
-- Password is used for local settings access authentication only.
-- Custom keywords and schedules enhance personal filtering preferences.
+- **Local Blocking**: Settings, domains, keywords, and schedules are evaluated locally in real time to enforce your chosen blocking rules.
+- **Local Authentication**: Your lock password is used solely for local access control.
+- **Optional Sync**: When explicitly enabled by you, local companion sync or cloud sync keeps your own devices' blocking rules consistent.
 
 ## Data Security
 
-### Encryption & Security
-- All sensitive data is saved using browser-standard secure storage APIs.
-- Passwords are hashed locally and never stored in plain text.
-- No data transmission occurs outside your browser.
-
-### Access Control
-- Only you have access to your extension data.
-- Stored data cannot be accessed by other websites or extensions.
-- Password protection prevents unauthorized access or disabling of settings.
+- All local settings are stored using browser-standard extension storage APIs.
+- Passwords are hashed locally and never stored in plaintext.
+- Optional cloud sync uses HTTPS/TLS in transit and client-side Zero-Knowledge E2EE for synced rule records.
 
 ## Data Sharing
 
-**Al-Haq Studio does not share, sell, or transmit any user data to third parties.** All processing occurs locally on your device. This commitment aligns with our Islamic values of trust (Amanah) and privacy protection.
+**Al-Haq Studio does not sell, rent, or trade your data.** When you remain in default Local / Private mode, no data leaves your device. When you opt into optional Cloud Sync, encrypted sync data and authentication sessions are processed solely by our infrastructure provider (Supabase) to deliver the sync feature you requested.
 
 ## Browser Permissions
 
 ### Required Permissions
-- **storage**: To save your preferences locally.
-- **declarativeNetRequest**: To block inappropriate content at the network level.
-- **webNavigation**: To monitor active tabs for domain and keyword evaluation.
-- **alarms**: To wake up periodically to handle scheduled block timers.
-- **Host permissions (`<all_urls>`)**: To apply blocking rules across websites you visit.
+- **storage**: To save your preferences and local caches on-device.
+- **tabs**: To inspect active tab URLs for domain, keyword, and usage rule evaluation.
+- **declarativeNetRequest**: To block matched domains efficiently at the network level.
+- **webNavigation**: To evaluate navigation events for domain, path, and keyword rules.
+- **alarms**: To run scheduled block timers and optional periodic sync checks without background polling loops.
+- **Host permissions (`<all_urls>`)**: To apply content blocking overlays and keyword rules across websites you visit.
 
 ### Why These Permissions Are Needed
-These permissions are essential for the extension's core functionality and are used only for content blocking purposes, as per Islamic principles of necessity (Darura).
+These permissions are required strictly for the extension's user-configured content blocking functionality and are never used for tracking or advertising.
 
 ## Your Rights
 
-### Data Control
-- You can modify or delete your settings at any time.
-- Uninstalling the extension automatically removes all stored data.
-- No account creation or registration is required to use the extension.
-
-### Transparency
-- All source code is open and auditable.
-- No hidden data collection or transmission.
-- Clear disclosure of all functionality.
-
-## Islamic Compliance
-
-### Islamic Values in Privacy
-As a studio following Islamic principles, Al-Haq Studio ensures:
-- **Amanah (Trust)**: We are trustworthy custodians of your local settings.
-- **Hifz al-Asrar (Privacy Protection)**: We protect your private information.
-- **Sidq (Truthfulness)**: Complete honesty about our practices.
-- **Adl (Justice)**: Fair and ethical treatment of user data.
-
-### Halal Technology Practices
-- No deceptive practices or hidden functions.
-- Transparent about all data handling.
-- Respectful of user privacy rights.
-- Following Islamic business ethics.
+- **Full Local Control**: Modify or clear your local settings at any time; uninstalling the extension removes all local browser storage.
+- **Optional Cloud Deletion**: If you opted into Cloud Sync, you can unlink your device or delete your cloud account and synced records directly from your account settings or by emailing `support@alhaq.uk`.
+- **Transparency**: Source code is open and auditable.
 
 ## Updates to This Policy
 
-We may update this Privacy Policy to reflect changes in our practices or applicable law. Updates will be posted with a new "Last Updated" date. Any changes will continue to reflect our commitment to Islamic values and privacy protection.
+We may update this Privacy Policy to reflect changes in our practices or applicable law. Updates will be posted with a new "Last Updated" date.
 
 ## Contact Information
 
-For questions about this Privacy Policy or our privacy practices:
-
-### Privacy-Related Inquiries
-- **Email**: support@amnishield.com
-- **Support**: https://amnishield.com
-
-### Company Contact
-- **Al-Haq Studio**
-- **Website**: https://alhaq.uk
+For privacy or support inquiries:
+- **Email**: support@alhaq.uk | support@amnishield.com
+- **Website**: https://alhaq.uk | https://amnishield.com
 - **GitHub**: https://github.com/alhaq-studio
 
-## Compliance
+## Applicable Standards
 
-This extension and privacy policy comply with:
+This extension and privacy policy are designed to align with:
 - Chrome Web Store Developer Program Policies
 - Firefox Add-on Policies
-- GDPR (General Data Protection Regulation)
-- CCPA (California Consumer Privacy Act)
-- Islamic principles of privacy and data protection
-
-## Islamic Dedication
-
-We dedicate this work to Allah (SWT) and ask for His guidance in protecting the privacy and digital rights of the Muslim Ummah.
-
-*"O you who believe! Avoid much suspicion, indeed some suspicions are sins. And spy not, neither backbite one another."* - **Quran 49:12**
+- UK GDPR / EU GDPR (General Data Protection Regulation)
+- Islamic principles of trust (*Amanah*) and privacy protection
 
 ---
 
-**Developed by Al-Haq Studio - Islamic Technology Solutions**
-
-*Committed to helping Muslims maintain halal browsing habits while respecting your complete privacy and data security.*
-
-**Contact us:** https://alhaq.uk
-
-**Barakallahu feekum** (May Allah bless you)
+**Developed by Al-Haq Studio**

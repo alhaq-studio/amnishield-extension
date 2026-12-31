@@ -17,11 +17,44 @@ export interface GuardianStatus {
   sync_source?: "local_daemon" | "cloud_account";
 }
 
-const GUARDIAN_API_URL = "http://127.0.0.1:48192/status";
-const GUARDIAN_UPDATE_DOMAINS_URL = "http://127.0.0.1:48192/update-domains";
-const GUARDIAN_ENFORCEMENT_URL = "http://127.0.0.1:48192/enforcement";
+const GUARDIAN_ORIGIN = "http://127.0.0.1:48192";
+const GUARDIAN_API_URL = `${GUARDIAN_ORIGIN}/status`;
+const GUARDIAN_UPDATE_DOMAINS_URL = `${GUARDIAN_ORIGIN}/update-domains`;
+const GUARDIAN_ENFORCEMENT_URL = `${GUARDIAN_ORIGIN}/enforcement`;
 const SYNC_TIMEOUT_MS = 2000;
 const ENFORCEMENT_TIMEOUT_MS = 3000;
+
+function isTrustedGuardianEndpoint(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.origin === GUARDIAN_ORIGIN;
+  } catch {
+    return false;
+  }
+}
+
+function isTrustedExtensionContext(): boolean {
+  const origin = typeof globalThis.location?.origin === "string" ? globalThis.location.origin : "";
+  if (!origin) return true; // Non-DOM test or worker runtime
+  const lower = origin.toLowerCase();
+  return lower.startsWith("chrome-extension://") || lower.startsWith("moz-extension://");
+}
+
+function guardianFetch(url: string, init: RequestInit): Promise<Response> {
+  if (!isTrustedGuardianEndpoint(url)) {
+    throw new Error("Blocked non-loopback Guardian API request.");
+  }
+  if (!isTrustedExtensionContext()) {
+    throw new Error("Blocked Guardian API request from untrusted origin.");
+  }
+  return fetch(url, {
+    ...init,
+    mode: "cors",
+    credentials: "omit",
+    cache: "no-store",
+    referrerPolicy: "no-referrer",
+  });
+}
 
 export async function clearGuardianCache(): Promise<void> {
   await Promise.all([
@@ -40,7 +73,7 @@ export async function pollGuardianStatus(): Promise<GuardianStatus | null> {
   const timer = setTimeout(() => controller.abort(), SYNC_TIMEOUT_MS);
 
   try {
-    const res = await fetch(GUARDIAN_API_URL, {
+    const res = await guardianFetch(GUARDIAN_API_URL, {
       method: "GET",
       signal: controller.signal,
     });
@@ -136,7 +169,7 @@ export async function postUpdateDomainsToGuardian(domains: string[]): Promise<bo
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), SYNC_TIMEOUT_MS);
   try {
-    const res = await fetch(GUARDIAN_UPDATE_DOMAINS_URL, {
+    const res = await guardianFetch(GUARDIAN_UPDATE_DOMAINS_URL, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ blocked_domains: domains }),
@@ -163,7 +196,7 @@ export async function postExtensionEnforcement(
   const timer = setTimeout(() => controller.abort(), ENFORCEMENT_TIMEOUT_MS);
 
   try {
-    const res = await fetch(GUARDIAN_ENFORCEMENT_URL, {
+    const res = await guardianFetch(GUARDIAN_ENFORCEMENT_URL, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ enabled }),

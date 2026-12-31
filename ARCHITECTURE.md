@@ -23,8 +23,8 @@ The AmniShield Browser Extension is a client-side web content filter and digital
 - Implements client-side E2EE (`src/lib/syncCrypto.ts`) using PBKDF2-HMAC-SHA256 (600,000 iterations) KEK derivation and AES-256-GCM DEK wrapping (`public.vault`) + encrypted `public.sync_records` (`v1:<iv_b64>:<ct_b64>`, AAD `<userId>:<recordKey>`). Cleartext uploads to `sync_records` are strictly forbidden.
 - Implements Ecosystem 3-Mode Architecture:
   - `MODE_STANDALONE` (`accountMode: "standalone"`): Complete Offline / No-Account Mode. Zero outbound network requests. All rules, schedules, focus sessions, and offline ECDSA license keys run 100% locally on-device.
-  - `MODE_PERSONAL_SYNC` (`accountMode: "cloud_sync"`): Authenticated personal multi-device synchronization via Supabase Auth and REST.
-  - `MODE_CONSOLE_ENFORCED` (`accountMode: "console_managed"`): Centralized organization/parental policy control linked via authenticated atomic pairing RPCs (`create_pairing_session`, `claim_pairing_token`).
+  - `MODE_PERSONAL_SYNC` (`accountMode: "cloud_sync"`): Authenticated personal multi-device synchronisation via Supabase Auth and REST.
+  - `MODE_CONSOLE_ENFORCED` (`accountMode: "console_managed"`): Centralized organisation/parental policy control linked via authenticated atomic pairing RPCs (`create_pairing_session`, `claim_pairing_token`).
 - Implements `PolicyPayload v2.1` (`schema_version: 2`, `schema_minor: 1`, `payload_version: "2.1"`):
   - `blocked_domains`: Normalized lowercase FQDN array (isolated from `blocked_keywords`, with remote-apply echo suppression breaking storage-watch feedback loops)
   - `blocked_keywords`: Normalized lowercase keyword token array

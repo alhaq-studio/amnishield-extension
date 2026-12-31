@@ -51,7 +51,7 @@ function Header() {
   const badgeTitle = isLocalOnline
     ? "Connected to AmniShield Windows Guardian Service"
     : isConsoleManaged
-    ? "Paired with AmniShield Web Admin Console"
+    ? "Paired with AmniShield Web Admin Console (Beta)"
     : isCloudLoggedIn
     ? `Synced with AmniShield Cloud (${cloudStatus?.userEmail ?? ""})`
     : "Standalone Browser Mode";

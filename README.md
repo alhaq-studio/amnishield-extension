@@ -2,7 +2,7 @@
 
 <img src="public/icon/128.png" width="88" height="88" alt="Amn Shield">
 
-# Amn Shield Browser Extention
+# AmniShield Browser Extention
 
 **Break the doomscroll.**
 
@@ -24,7 +24,7 @@ A browser extension that shows where your time actually goes online. It blocks t
 
 ### Usage Stats
 
-See where your time actually goes. Amn Shield only counts a tab while you are looking at it, so something left open in the background never inflates your numbers. You get today's total at the top, a weekly bar graph you can scroll back through, and a list of sites sorted by time spent. Open any site and it breaks down by path, so `youtube.com` splits into the videos and the `/shorts` that quietly ate your afternoon.
+See where your time actually goes. AmniShield only counts a tab while you are looking at it, so something left open in the background never inflates your numbers. You get today's total at the top, a weekly bar graph you can scroll back through, and a list of sites sorted by time spent. Open any site and it breaks down by path, so `youtube.com` splits into the videos and the `/shorts` that quietly ate your afternoon.
 
 ### Website Blocker
 
@@ -32,7 +32,7 @@ Put websites into groups and pause each group one of three ways:
 
 - **Usage Based.** The site blocks once you go over a daily time limit you set.
 - **Time Based.** The site blocks during the hours you pick, like work time or late at night.
-- **On each open.** Amn Shield stops you for a quick check in every time you open it.
+- **On each open.** AmniShield stops you for a quick check in every time you open it.
 
 ### Keyword Blocker
 
@@ -55,7 +55,7 @@ You can add your own message and cap how many times you are allowed through, so 
 
 ### Cross-Device Cloud Sync (PolicyPayload v2)
 
-Seamlessly synchronize blocking rules, custom domain lists, keyword patterns, and focus schedules across Android, Windows Guardian, and your Web Console:
+Seamlessly synchronise blocking rules, custom domain lists, keyword patterns, and focus schedules across Android, Desktop Guardian, and optional Cloud Sync (Web Admin Console is Coming Soon / Beta):
 
 - **PolicyPayload v2:** Unified structured payload architecture supporting categorized blocking (Adult, Harmful, SafeSearch, Short-form reels).
 - **Dual Sync Strategies:** Automatic bidirectional `MERGE` and authoritative `FORCE_REPLACE` with automatic local pre-sync backup snapshots.
@@ -85,17 +85,17 @@ npm run build:firefox  # Firefox  →  .output/firefox-mv2
 3. Turn on **Developer mode**.
 4. Click **Load unpacked** and pick the `.output/chrome-mv3` folder.
 
-### For Firefox
+### For Firefox (MV2)
 
-1. Run `npm install` then `npm run build:firefox`.
+1. Run `npm install` then rebuild the Firefox MV2 bundle with `npm run build:firefox` (outputs to `.output/firefox-mv2`, or package a zip with `npm run zip:firefox` into `dist/`).
 2. Open `about:debugging` and click **This Firefox**.
-3. Click **Load Temporary Add-on** and pick any file inside `.output/firefox-mv2`.
+3. Click **Load Temporary Add-on** and pick `manifest.json` inside `.output/firefox-mv2`.
 
 > Temporary add-ons in Firefox are removed when you restart the browser.
 
-## Contributing & Help Wanted (Admin Console & Portal Guard)
+## Contributing & Help Wanted (Web Admin Console — Coming Soon / Beta)
 
-Web Admin Console (`app.amnishield.com`) links and Portal-Guarded enforcement are currently developer-gated under **Path B (Offline + E2EE Cloud Rule Sync Only)** ([`FEATURE_GATES.md`](FEATURE_GATES.md)). Local on-device blocking, Windows Guardian sync, and self-managed E2EE Cloud Rule Sync remain active.
+Web Admin Console (`app.amnishield.com`) links and Portal-Guarded enforcement are **Coming Soon (developer-gated Beta)** under **Path B (Offline + E2EE Cloud Rule Sync Only)** ([`FEATURE_GATES.md`](FEATURE_GATES.md)). Local on-device blocking, Desktop Guardian sync, and self-managed E2EE Cloud Rule Sync remain active.
 
 Contributors are welcome to help build Pass 2 Portal Guard parity & 3-Axis Governance!
 
